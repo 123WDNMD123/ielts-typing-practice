@@ -8,7 +8,7 @@
 ## 0. TL;DR
 
 - **是什么**：雅思打字练习 Web 应用，生产 http://47.120.61.237:8000/（阿里云 ECS，无 HTTPS）
-- **当前**：无在途任务。v2.4 已上线验证（112 项判据）。**A1 已由接手模型复验通过**（见变更记录）
+- **当前**：**v2.4.1 已上线**（纯补丁，可见行为零变化）。无在途任务。A1 已复验通过（见变更记录）
 - **第一件事**：A2 —— 问用户下一个需求方向（第 7 节），**不要自行挑方向开工**
 - **绝不能碰**：生产 `data.db`；真实用户数据（`records` 3 / `favorites` 3 / `prefs` 23）；性能红线（第 4 节）
 - **验证**：`python3 server-source/v2/build-release.py` + `accept.js` 期望 38 PASS / 0 FAIL
@@ -47,15 +47,15 @@
 | 错词回流 / 生词本筛选 / 三档面板 | 18/18 · 11/11 · 7/7 |
 | 剥离安全 / README | `verify-strip.js` 6/6（303 函数全等）· `check-readme.py` 8/8 |
 | 线上哈希 / 探针清理 | 三文件逐字节一致；id 43/44/45 已删且 records/favorites/prefs 零变化 |
+| v2.4.1 引擎清理 | `accept` 38/38 · `diag-focus2` 17/17（逐值等价）· `diag-chain` 9/9 · `diag-pagemorph` 6/6 · `verify-strip` 6/6 · 线上 `live.js` 33/33 |
 
 **线上哈希基线**（2026-11-29 17:34 实测，sha256 前 16 位，`curl --compressed` 解码后比对）：
-index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / motion `8a4b9cad` / app `4146d632`。
+index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / motion `2f6617a1` / app `dee9efec`（v2.4.1 起；v2.4 时是 tokens `eadfc640` / motion `8a4b9cad` / app `4146d632`）。
 本地 `release/` 重构建后应与此六值全等，不等说明源码已改但未发布。
 
 ### 2.2 进行中
 
-**源码领先生产**：v2.5 重构已改源码并通过门禁，但**未发布**（生产仍是 v2.4 构建，线上哈希等于旧六值）。
-改动仅动效引擎内部，可见行为零变化（§D-008）。要么随下个功能一起发，要么单独走发布链路——**没有版本号就不许 deploy**。
+无。v2.4.1 已发布（§D-008 的重构按补丁版上线）。
 
 ### 2.3 已知损坏 / 未验证
 
@@ -209,4 +209,5 @@ index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / mo
 | 2026-11-29 | deepseek-v4.1-flash-1017 | 初始交接档案。v2.4 已上线（112 项判据），探针已清，无在途任务 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 冷启动核查通过：`build-release.py` 无报错、`accept.js` 38/38、`check-readme.py` 8/8、线上六文件逐字节一致；补线上哈希基线、探针目录行；修正 `server.py` 行数 1240→1234；`verify-strip.js` 未复验 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 探针整理（D-007）：46 个脚本路径配置化 + `INDEX.md`；改造后四道判据复跑 38/38、6/6、17/17、9/9。用户答「v2.5 先不做」「HTTPS 暂不做」 |
-| 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 动效引擎重构（D-008）：专注镜头接引擎 `dolly`、删 4 个零调用接口、`enter` 改 `fill:backwards`；五道门禁全过且几何逐值等价。**未发布**，源码领先生产 |
+| 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 动效引擎重构（D-008）：专注镜头接引擎 `dolly`、删 4 个零调用接口、`enter` 改 `fill:backwards`；五道门禁全过且几何逐值等价 |
+| 2026-11-29 | DeepSeek-V4.1-Flash（接手） | **v2.4.1 发布**：README 进位 + `check-readme --tag v2.4.1 --strict` 9/9 → deploy 9 项健康检查全过、DB 7 表/3 条不变、公网六文件逐字节一致 → 线上 `live.js` 33/33 → tag/Release 已建（含归档资产）。`live.js` 的「37 个 API」断言在 v2.4 就已失效，已改为按名称校验 |
