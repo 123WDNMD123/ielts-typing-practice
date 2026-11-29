@@ -106,6 +106,16 @@ index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / mo
 - **理由**：一次性脚本靠人记住不可靠，闸门写进代码后即使直接 `--apply` 也删不到真实数据。
 - **否决**：直接 `DELETE WHERE id IN (43,44,45)` → id 自增，生产库若有变动会删错人。
 
+### D-007 · 探针路径改为目录扫描而非固化版本号（2026-11-29 整理）
+- **决定**：新建 `.workbuddy-ai/verify/probe-env.js`，扫 `binaries/node/versions/*` 与 `ms-playwright/chromium-*` 取最新版本；46 个脚本的 `require('C:/…playwright-core')` 全换成 `require('./probe-env')`。截图输出路径改用 `ROOT = resolve(__dirname,'../..')`。同目录新增 `INDEX.md` 分三档：门禁 9 个 / 诊断 15 个 / 取证 20 个。
+- **理由**：两条路径都带版本号（`22.22.2-6`、`chromium-1248`），升级后所有脚本一起失效；46 处重复硬编码等于 46 处待修。
+- **否决**：
+  - 只把路径抽成常量文件（仍硬编码版本号）→ 升级照样全断，只是从 46 处变 1 处，没解决根因。
+  - 把一次性脚本移到 `archive/` 子目录 → 相对 `require('./probe-env')` 会断，且这些脚本的价值就是「原样可跑」，移动只得到整齐。
+  - 合并 `flip/flip2`、`tokens/tokens2`、`trace/trace2/trace3` → 各自注释的观察目标不同，合并等于丢实验记录。
+- **验证**：改造后 `node --check` 47/47；`accept.js` 38/38、`diag-pagemorph` 6/6、`diag-focus2` 17/17、`diag-chain` 9/9。
+- **推翻条件**：Playwright 换成项目内 `devDependencies` 后，`probe-env.js` 可直接改回 `require('playwright-core')`。
+
 ---
 
 ## 4. 约束与约定（硬性）
@@ -158,8 +168,8 @@ index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / mo
 ## 7. 待用户决策
 
 1. **要不要补 HTTPS？** 现在明文传密码。需域名+证书，用户一直没定。
-2. **下一版做什么方向？** 功能已相当完整。候选：移动端深耕 / 更多题型 / 数据可视化 / 纯动效打磨。
-3. **46 个探针脚本要不要整理？** 现硬编码绝对路径、部分无断言、互相重叠。整理花时间但降后续交接成本。
+2. **下一版做什么方向？** 功能已相当完整。候选：移动端深耕 / 更多题型 / 数据可视化 / 纯动效打磨。**2026-11-29 用户答「先不做」**——不是否决方向，是暂时不排期；别自行开工。
+3. ~~46 个探针脚本要不要整理？~~ **已整理（D-007）**：路径配置化 + `INDEX.md` 三档索引，46 个脚本全部保留可跑。
 
 ---
 
@@ -172,7 +182,7 @@ index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / mo
 | `server-source/v2/motion.js` | 动效引擎（`pageMorph` L590、`pageKill` L478） |
 | `server-source/v2/app.css` | 样式；半专注 10 条规则是契约 |
 | `build-release.py` / `verify-strip.js` / `check-readme.py` | 构建 / 剥离门禁 / README 门禁 |
-| `.workbuddy-ai/verify/` | **46 个探针脚本**（不在项目根，别去 `verify/` 找）。`accept.js` 是全量验收门禁，`diag-*.js` 专项，`probe-clean.py` 清理探针账号（内置断言+dry-run） |
+| `.workbuddy-ai/verify/` | **47 个 js 探针**（不在项目根，别去 `verify/` 找）。先读同目录 `INDEX.md`：分门禁/诊断/取证三档。`probe-env.js` 统一解析浏览器路径 |
 | `README.md` | 面向人的完整文档（版本历史、部署、判据），改动须过门禁 |
 | `.workbuddy-ai/memory/MEMORY.md` | **长期记忆，密度比本档案高——先读它** |
 
@@ -184,3 +194,4 @@ index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / mo
 |---|---|---|
 | 2026-11-29 | deepseek-v4.1-flash-1017 | 初始交接档案。v2.4 已上线（112 项判据），探针已清，无在途任务 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 冷启动核查通过：`build-release.py` 无报错、`accept.js` 38/38、`check-readme.py` 8/8、线上六文件逐字节一致；补线上哈希基线、探针目录行；修正 `server.py` 行数 1240→1234；`verify-strip.js` 未复验 |
+| 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 探针整理（D-007）：46 个脚本路径配置化 + `INDEX.md`；改造后四道判据复跑 38/38、6/6、17/17、9/9。用户答「v2.5 先不做」「HTTPS 暂不做」 |
