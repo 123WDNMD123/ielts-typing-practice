@@ -82,9 +82,21 @@ function animatePage(t){
   if(!inn) return;
   const out = (lastAnimatedTab !== t) ? tabVisibleEl(lastAnimatedTab) : null;
   const fwd = TAB_ORDER.indexOf(t) >= TAB_ORDER.indexOf(lastAnimatedTab);
+  const prevTab = lastAnimatedTab;
   lastAnimatedTab = t;
   const E = window.StudioMotionEngine;
   if(E && !E.isOff()){
+    /* v2.4 优先走几何转场：标题区壳从导航按钮长出来。
+       注意 pageMorph 返回 false 时必须回退 pageCross —— 它会在三种情况下不接管：
+       移动端（≤930px 抽屉语义）、标题区缺失、导航按钮不可见。
+       另：此刻 closeSidebar() 还没执行（switchTab 里 animatePage 在前），
+       桌面端按钮矩形可量；移动端本来就不走几何，不受影响。 */
+    const outBtn = document.getElementById('tab-' + prevTab);
+    const inBtn = document.getElementById('tab-' + t);
+    if(E.pageMorph && E.pageMorph(out, inn, outBtn, inBtn, { duration: 'base' })){
+      pageContentIn(t, inn, E);
+      return;
+    }
     E.pageCross(out, inn, fwd ? 1 : -1, { duration: 'base', dx: 22 });
     pageContentIn(t, inn, E);
     return;
@@ -533,7 +545,11 @@ function beginSession(mode, title, text, material, level, tokens){
   // 先归零滚动再起镜：镜头终点按 scrollY=0 量测，避免起镜后再滚动导致终点错位。
   // 不用 smooth scroll——它会与逐帧镜头争抢主线程，且卡片此时已是 fixed 承载。
   window.scrollTo(0, 0);
-  focusSet(1); // 两段式专注：选定项目先进入半专注
+  /* v2.4：专注改为「首键进入」—— 这里不再自动升档。
+     原先 `focusSet(1)` 让选定项目即沉浸，代价是用户还没看清素材就被拉走了；
+     现在选定后停在 0 档（侧栏、页头、键盘都在），按下第一个有效字符才起镜，
+     由 typeChar 的首次计时分支调用 focusSet(1)。
+     注意不要把预热也一并删掉：预热只做量测缓存，与档位无关，仍应在此处起。 */
   // 预热排在起镜「之后」：0→1 这一镜只需 1 档目标，其余档位在后续空闲帧逐帧补齐。
   // 若排在起镜前，量测会与镜头首帧撞在同一个 rAF，形成长任务把首帧顶掉。
   focusPrewarm();
@@ -656,7 +672,11 @@ function typeChar(ch){
   if(!S.startedAt){
     S.startedAt = Date.now();
     S.timer=setInterval(tick, 200); // 计时模式倒计时 / 不限时模式计已用时
-    if(focusLevel === 1) focusSet(2); // 两段式专注：首键进入极简全屏
+    /* v2.4：专注改为两档（0 正常 / 1 半专注），并改为「首键进入」——
+       选定项目时不再自动升档（beginSession 里那行 focusSet(1) 已删），
+       留出「先看清素材再进」的余地；按下第一个有效字符这一刻才起镜。
+       判据是「计时器刚起来」即首键，故不会在后续按键上重复触发。 */
+    if(focusLevel === 0) focusSet(1);
     liveCurveLastSample = Date.now();
     liveCurveStart();
   }
@@ -1835,7 +1855,7 @@ function syncSoundUI(){
   syncPressedGroup(SOUND_STYLE_BUTTONS, StudioSound.style);
 }
 /* ---------- 专注模式：一镜到底（focusDolly） ----------
-   0 正常 / 1 半专注 / 2 全屏，三者共用一条连续时间线。
+   0 正常 / 1 半专注（v2.4 起只剩这两档），两者共用一条连续时间线。
    卡片外框 left/top/width/height 全程连续插值（不用 scale，文字不畸变、不糊），
    落定帧几何与目标静态布局完全重合 —— 没有第二次起跳，也没有落定突跳。
    页头、页标题、侧栏、光斑、键盘、胶囊全部挂在同一条时间线上。
@@ -1896,7 +1916,7 @@ function focusAuxNatural(id, width){
 }
 /* 采集镜头状态：卡片视口几何 + 四边内边距/描边/圆角 + 辅助行高度透明度 + 文本区/曲线/进度条尺寸。
    natural=true 时把隐藏辅助行的自然高度用离屏探针补回（收拢/展开动画的另一端需要真实高度）。
-   边框四边单独记录：飞行中 border 宽度逐帧插值（半专注 1px ↔ 全屏 0px），
+   边框四边单独记录：飞行中 border 宽度逐帧插值（0 档 ↔ 半专注各按自己的静态值），
    内部组件的可用空间必须按「当帧」的 border+padding 推导，边框与内容的位置关系才全程成立。 */
 function focusSnapshot(natural){
   const card = focusCard();
@@ -2020,20 +2040,18 @@ function focusMeasureCacheSync(){
    个别属性（如 border）会被目标档规则重新覆盖。 */
 function focusMeasureEnter(level){
   const root = document.documentElement, card = focusCard();
+  /* v2.4：keep 只记 focus-half —— focus-full 档已删除，不再需要保存/还原。 */
   const keep = {
     half: root.classList.contains('focus-half'),
-    full: root.classList.contains('focus-full'),
     dolly: root.classList.contains('focus-dolly')
   };
   const saved = focusStripInline();
   root.classList.remove('focus-dolly');
   root.classList.toggle('focus-half', level === 1);
-  root.classList.toggle('focus-full', level === 2);
   return { root, card, keep, saved };
 }
 function focusMeasureExit(w){
   w.root.classList.toggle('focus-half', w.keep.half);
-  w.root.classList.toggle('focus-full', w.keep.full);
   w.root.classList.toggle('focus-dolly', w.keep.dolly);
   focusRestoreInline(w.saved);
   if(w.keep.dolly && w.card) w.card.classList.add('focus-dolly');
@@ -2048,12 +2066,9 @@ function focusMeasureTarget(level){
   const w = focusMeasureEnter(level);
   const card = w.card;
   let shot;
-  if(level === 2){
-    // 全屏态本就是 flex + absolute 铺满视口，直接量即真实静态布局
-    shot = focusSnapshot(true);
-    shot.aux.forEach(a=>{ a.h = 0; a.o = 0; a.mt = 0; a.mb = 0; });
-    FOCUS_AUX_IDS.forEach(id=>{ shot.gaps[id] = 0; });
-  } else {
+  /* v2.4：原先是 if(level === 2){ 全屏铺满视口 } else { 流内档位 }。
+     全屏档删除后 level 只可能是 0/1，两个都走流内分支，故直接摊平。 */
+  {
     /* 流内档位（0/1）必须在「真实静态流布局」下量，不能临时改 fixed：
        ① 位置：卡片留在流内，切到目标类且布局过渡已冻结，rect 即落定真值
           （曾因 .main 的 margin-left 过渡未冻结而量到起始值，末帧横移 159px）；
@@ -2075,7 +2090,7 @@ function focusMeasureTarget(level){
   focusMeasureCache['t' + level] = shot;
   return JSON.parse(JSON.stringify(shot));
 }
-/* 预热目标量测缓存：把 0/1/2 三档目标布局量好缓存，起镜时直接命中。
+/* 预热目标量测缓存：把两档目标布局量好缓存，起镜时直接命中。
    单次量测要强制同步重排（实测 30~70ms），故「每帧只量一项」摊到多个空闲帧。
    铁律：飞行期间一律不预热 —— 起镜时 focusDolly 会调 focusPrewarmCancel() 撤销在途预热，
    落定后再 focusPrewarm() 重排。否则预热帧与镜头帧相撞，实测把 0→1 拖到 45fps。 */
@@ -2089,7 +2104,10 @@ function focusPrewarmAllowed(){
   if(!kbPanelVisible('typingSection') || !S.text) return false;
   return !focusDollyNow && !focusDollyDefer;
 }
-const FOCUS_PREWARM_LEVELS = [0, 1, 2];
+/* v2.4：原为 [0, 1, 2] 三档，全屏档删除后只剩 0/1。
+   多保留一个 2 会白跑一次「强制同步重排」的昂贵量测（30~70ms），且 focusMeasureEnter(2)
+   在旧实现里会 toggle focus-full —— 现已无此规则，但脏缓存仍可能被误读，故一并去掉。 */
+const FOCUS_PREWARM_LEVELS = [0, 1];
 function focusPrewarm(){
   focusPrewarmCancel();
   // 0/1 档的流内位置已在 focusMeasureTarget 内顺带量好，无需单独的 flowRect 任务
@@ -2216,7 +2234,7 @@ function focusDollyApply(s){
 
    代价与边界：
    · backdrop-filter 只在镜头期间存在，退出镜头即随类消失 —— 不常驻，故不违反红线；
-   · 半专注（1 档）与全屏（2 档）都启用，但全屏时背景几乎全暗，虚化幅度相应减弱（见 CSS）；
+   · 只在半专注（1 档）启用。全屏档已删除，故不再有「深档减弱虚化」的分支；
    · off 档 focusCanAnimate() 返回 false，根本不进镜头，本层也不会出现。 */
 function focusChromeEls(){
   return {
@@ -2268,8 +2286,10 @@ function focusDollyClear(){
   }));
   requestAnimationFrame(()=>{ chrome.forEach(el=>{ el.style.removeProperty('transition'); if(styleIsEmpty(el)) el.removeAttribute('style'); }); });
 }
-/* 一次连续镜头：from（当前视觉）→ to（目标静态布局），单一时钟单一缓动。 */
+/* 一次连续镜头：from（当前视觉）→ to（目标静态布局），单一时钟单一缓动。
+   v2.4：level 在此再钳一次（防御 focusSet 之外的直接调用）。 */
 function focusDolly(level, duration){
+  level = Math.max(0, Math.min(1, level | 0));
   const root = document.documentElement, card = focusCard();
   // 中断安全：先停掉上一条镜头的时钟再自增代号——过期 step 凭代号自动退出，
   // 不会与新镜头同时写值，也不会在落定时用旧目标覆盖新状态（连按 Esc 防竞态）。
@@ -2282,19 +2302,22 @@ function focusDolly(level, duration){
   // 探针成本落在起镜帧（0→1 约一次重排），预热缓存命中时目标端零探针。
   const from = flying ? focusDollyNow : focusSnapshot(true);
   // chrome 起点必须在切换目标类「之前」读：此刻 DOM 仍是上一档的静态类，
-  // 计算值即真实视觉（0→1 时页头/键盘=1，1→2 时已=0）。切类后再读会拿到目标值导致瞬隐而非淡出。
+  // 计算值即真实视觉（0→1 时页头/键盘=1）。切类后再读会拿到目标值导致瞬隐而非淡出。
   const c = focusChromeEls();
   const opNow = el => el ? (getComputedStyle(el).display === 'none' ? 0 : focusNum(el,'opacity',1)) : 0;
   const chromeFrom = {hdr:opNow(c.hdr), heading:opNow(c.heading), kb:opNow(c.kb),
                       amb:c.amb.length ? focusNum(c.amb[0],'opacity',1) : 1, cap:opNow(c.cap), footer:opNow(c.footer)};
   const to = focusMeasureTarget(level);
-  if(level < 2){
+  /* v2.4：原判据是 level < 2 —— 只有全屏档（2）才走「铺满视口」的固定终点，
+     0/1 两档都走流内终点。全屏档删除后这个条件对 0 和 1 恒为真，
+     故直接无条件执行（不可写成 level < 1，那会让 1 档丢掉流内终点）。 */
+  {
     // 流内终点：卡片真实文档位置（换算成视口坐标，镜头期间用 fixed 承载）
     const rect = focusFlowRect(level);
     to.left = rect.left;
     to.top = rect.top - window.scrollY;
     // 辅助行高度/外边距与外框同拍插值（focusMeasureTarget 已给自然高度），此处只定终点透明度。
-    // 半专注下 liveStats 收起（胶囊已接管），其余辅助行在 0/1 档均可见。
+    // 半专注下 liveStats 收起（CSS 已 display:none，数值由胶囊接管），其余辅助行可见。
     to.aux.forEach(a=>{ a.o = (level === 1 && a.id === 'liveStats') ? 0 : 1; });
   }
   // 起镜：先挂飞行类（CSS 转 fixed/flex 承载逐帧值），再切目标档位类。顺序不可换。
@@ -2307,20 +2330,17 @@ function focusDolly(level, duration){
   root.classList.add('focus-dolly');
   card.classList.add('focus-dolly');
   focusRootLevel(level);
+  /* v2.4：光斑不再有「全屏压暗」分支，恒为 1。 */
   const chromeTo = {hdr: level === 0 ? 1 : 0, heading: level === 0 ? 1 : 0, kb: level === 0 ? 1 : 0,
-                    amb: level === 2 ? .7 : 1, cap: level > 0 ? 1 : 0, footer: level === 0 ? 1 : 0};
+                    amb: 1, cap: level > 0 ? 1 : 0, footer: level === 0 ? 1 : 0};
   const lerp = (a,b,t)=>a + (b-a)*t;
   // chrome 逐帧写值（页头/页标题/键盘/页脚/光斑/胶囊同拍）
-  /* 景深：与 chrome 同一条时间线。
-     终点取 1 档 0.55 / 2 档 0.7 —— 半专注要「看得出背景还在」，
-     全屏要「背景彻底退后」。回 0 档时终点为 0，整层淡出。
-     depth-full 类只在 2 档挂上，用来切到更弱的静态 blur 值（见 app.css）。
+  /* 景深：与 chrome 同一条时间线。终点 1 档取 0.55 —— 半专注要「看得出背景还在」；
+     回 0 档时终点为 0，整层淡出。
      注意这里写的是 opacity，不是 filter —— 滤镜值全程恒定，符合性能红线。 */
-  const depthTo = level === 2 ? 0.7 : (level === 1 ? 0.55 : 0);
-  if(depthEl){
-    if(level === 2) depthEl.classList.add('depth-full');
-    else depthEl.classList.remove('depth-full');
-  }
+  /* v2.4：只剩 1 档，景深终点固定 0.55；depth-full 类已废弃，仍主动移除以防残留。 */
+  const depthTo = level === 1 ? 0.55 : 0;
+  if(depthEl) depthEl.classList.remove('depth-full');
   const applyChrome = t => {
     const co = lerp(chromeFrom.hdr, chromeTo.hdr, t);
     [c.hdr, c.heading].forEach(el=>{ if(el){ el.style.opacity = co; el.style.visibility = co < .01 ? 'hidden' : 'visible'; } });
@@ -2418,7 +2438,7 @@ function focusDolly(level, duration){
     focusDollyClear();
     focusRootLevel(level);
     /* 景深层清值：回到某档后，若该档仍需虚化，其强度应由 CSS 静态规则决定
-       （1 档 0.55 / 2 档 0.7），而不是把飞行末帧的临时值留在内联里。
+       （1 档 0.55，见 app.css），而不是把飞行末帧的临时值留在内联里。
        内联值残留会让「退出再进入」拿错起点 —— 下次起镜读到的 depthFrom 是旧值。 */
     if(depthEl) depthEl.style.removeProperty('opacity');
     if(level > 0) syncFocusCapsule();
@@ -2431,8 +2451,10 @@ function focusDolly(level, duration){
    （提前切会让 CSS 静态布局与逐帧内联值打架，落定必跳变）。 */
 function focusRootLevel(level){
   const root = document.documentElement;
+  /* v2.4：专注只剩两档（0 正常 / 1 半专注）。focus-full 档已删除 ——
+     原本全屏档独有的「打字区铺满视口」语义并入半专注的选择性保留
+     （曲线/进度条搬进 focus-half），故这里不再 toggle focus-full。 */
   root.classList.toggle('focus-half', level === 1);
-  root.classList.toggle('focus-full', level === 2);
 }
 /* 镜头是否可跑：需 full 档 + 页面可见 + 卡片真实在渲染树里（getClientRects 非空）。
    任一不满足就直切，避免对隐藏元素做无意义插值。 */
@@ -2441,7 +2463,15 @@ function focusCanAnimate(){
   const visible = card && section && !section.classList.contains('hidden') && card.getClientRects().length > 0;
   return !!(window.StudioMotion && StudioMotion.get() === 'full' && !document.hidden && visible);
 }
+/* 专注档位上限：v2.4 起只有 0（正常）/ 1（半专注）。
+   这个 clamp 不是形式主义 —— 实测把 focusSet(2) 传进来时，若不做钳制，
+   档位会真的变成 2：焦点层消失（depth 0.55→0）、曲线高度回弹 56→64、
+   focus-half 类被摘掉，等于悄悄退回一个「无样式全屏档」的坏状态。
+   原先只靠「没有任何调用方传 2」维持上限，一次手滑或外部脚本就能击穿。
+   入口钳制后，2 及以上一律按 1 处理，越级调用退化为幂等。 */
+const FOCUS_LEVEL_MAX = 1;
 function focusSet(level){
+  level = Math.max(0, Math.min(FOCUS_LEVEL_MAX, level | 0));
   if(level === focusLevel){ if(level > 0) syncFocusCapsule(); return; }
   const prev = focusLevel;
   focusLevel = level;
@@ -2462,11 +2492,10 @@ function focusSet(level){
     }catch(e){}
   });
 }
-/* Esc 逐级降档：2→1→0，一次按键只降一级（不直跳 0，给用户中间态）。
+/* Esc 降档：v2.4 起只剩两档，1→0 一步直达（原先的 2→1→0 逐级已无中间态可停）。
    已在 0 档时什么都不做，让 Esc 继续冒泡给对话框层。 */
 function focusStepDown(){
-  if(focusLevel === 2) focusSet(1);
-  else if(focusLevel === 1) focusSet(0);
+  if(focusLevel > 0) focusSet(0);
 }
 /* Esc 在打字区按键处理器里同步拦截（先于对话框监听器），避免焦点在隐藏 input 时事件路径差异。
    守卫 focusLevel>0 && S.text && !S.finished 只管「练习进行中」这一半；
@@ -2554,7 +2583,7 @@ function curveGeometry(pts, W, H){
 /* 空态提示基线：避让左上角「实时 WPM」标签。
    标签 absolute top:6px、11px 字，实测底缘在容器内 24px 处（含 1px 边框偏移）。
    11px 无衬线 ascent≈9px，故基线须 ≥ 24+9+2(安全间隙)=35 才完全不压标签。
-   全屏态曲线区内容高仅 54px，居中基线 H/2+4=31 会压进标签带（像素实测叠压 1~2px）。
+   半专注态曲线区内容高仅 54px（容器 56px），居中基线 H/2+4=31 会压进标签带（像素实测叠压 1~2px）。
    取「居中」与 35 的较大者，并用 H-3 兜底防止矮容器里被裁；高容器仍保持居中。 */
 const CURVE_EMPTY_TEXT = '开始输入后，这里绘制实时速度曲线';
 function curveEmptyBaseline(H){ return Math.min(Math.max(H/2 + 4, 35), H - 3); }

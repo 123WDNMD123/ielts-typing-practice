@@ -493,8 +493,258 @@
       // 被中断的退场页必须立即隐藏 —— 它的「加 hidden」回调因代际过期不会再执行，
       // 不补这一刀会残留一个脱流的幽灵页（新页已可见，旧页还叠在上面）。
       if (rec.role === 'out') rec.el.classList.add('hidden');
+      /* 飞行壳挂在 body 上（不挂在页面里），同样得摘：
+         连切时上一轮的壳会跨在屏幕中间变成一张假卡片。 */
+      if (rec.fly && rec.fly.parentNode) rec.fly.parentNode.removeChild(rec.fly);
     });
     st.anims = [];
+  }
+
+  /* ---------- 页面切换的「从导航栏长出来」（v2.4） ----------
+     设置面板能用纯壳飞行，是因为壳里没有真文字；页面里全是活文字，整页缩放会把
+     正文压变形。所以壳里只放**标题区**的克隆 —— 它是静态文本，克隆后即使非等比
+     拉伸也不违和（且飞行时它本身在快速放大，眼睛读不出形变）。
+
+     为什么壳终态是「标题区矩形」而不是整页：整页壳会把下面的正文全遮住一瞬，
+     观感是「黑屏闪一下」。壳只长到标题区大小，正文随后自己错峰淡入，层次更清楚。
+
+     双壳同时飞（旧壳缩回旧按钮 + 新壳从新按钮长出）是 iOS App 切换的手法；
+     侧栏按钮排在同一列，两张壳的轨迹天然是「内容从这一栏移到那一栏」。 */
+  var PAGE_FLY_Z = 209;        // 低于 sheet 的 210（设置面板可叠在页面切换之上）
+
+  /** 取页面的标题区：第一个包含 h1 的块。6 个页面是 .page-heading，
+      daily 是 .studio-hero 里的 .hero-copy —— 结构不统一，只能按内容找。 */
+  function pageHero(page) {
+    if (!page) return null;
+    var h1 = page.querySelector('h1');
+    if (!h1) return null;
+    // 从 h1 往上找最近的「块级容器」，其矩形应能覆盖整段标题文案
+    var el = h1;
+    for (var i = 0; i < 5 && el && el !== page; i++) {
+      if (el.classList && (el.classList.contains('page-heading') || el.classList.contains('hero-copy'))) return el;
+      el = el.parentNode;
+    }
+    // 兜底：h1 的直接父节点
+    return h1.parentNode;
+  }
+
+  /** 造页面壳：克隆标题区，尺寸/位置与源矩形一致，挂 body（fixed 量视口矩形） */
+  function pageFlyMake(rect, hero) {
+    var el = document.createElement('div');
+    el.className = 'page-fly';
+    el.setAttribute('aria-hidden', 'true');
+    el.style.cssText = 'position:fixed;margin:0;box-sizing:border-box;overflow:hidden;' +
+      'pointer-events:none;z-index:' + PAGE_FLY_Z + ';' +
+      'background:var(--bg,#0e120f);border-radius:14px;' +
+      'left:' + rect.left + 'px;top:' + rect.top + 'px;' +
+      'width:' + rect.width + 'px;height:' + rect.height + 'px;';
+    if (hero) {
+      var inner = hero.cloneNode(true);
+      /* 克隆层内部按源尺寸缩放到当前壳宽，保证「内容跟着壳一起长」而不是被裁切。
+         用 transform:scale 而非改字号：文字、间距、图标一次等比缩，代码量最小。 */
+      inner.style.cssText = 'width:' + hero.offsetWidth + 'px;' +
+        'transform-origin:0 0;pointer-events:none;';
+      el.appendChild(inner);
+      el._inner = inner;
+      el._heroW = hero.offsetWidth || 1;
+    }
+    document.body.appendChild(el);
+    return el;
+  }
+
+  /** 壳的几何：left/top/width/height 非等比插值，内部内容跟着等比缩放 */
+  function pageFlyAnim(el, from, to, D, easing, delay) {
+    var frames = [];
+    var mk = function (r) {
+      return { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' };
+    };
+    frames.push(mk(from));
+    frames.push(mk(to));
+    var geo = el.animate(frames, {
+      duration: D, delay: delay || 0, easing: easing, fill: 'forwards'
+    });
+    var inn = null;
+    if (el._inner) {
+      /* 内部缩放比例 = 壳当前宽 / 原始宽。用同一 duration/easing 让它与几何同步，
+         否则文字会「漂」在壳里。起止比例按起止宽度算。 */
+      var s0 = from.width / el._heroW;
+      var s1 = to.width / el._heroW;
+      inn = el._inner.animate([
+        { transform: 'scale(' + s0 + ')' },
+        { transform: 'scale(' + s1 + ')' }
+      ], { duration: D, delay: delay || 0, easing: easing, fill: 'forwards' });
+    }
+    return { geo: geo, inn: inn };
+  }
+
+  /**
+   * 页面切换的几何转场。调用方已完成显隐类切换（新页已可见）、且**尚未** closeSidebar
+   * （侧栏还在原位，导航按钮矩形可量）。
+   * @param {Element|null} out 旧页
+   * @param {Element} inn 新页
+   * @param {Element|null} outBtn 旧页对应的导航按钮
+   * @param {Element|null} inBtn 新页对应的导航按钮
+   * @param {Object} opts { duration, scope }
+   * @returns {boolean} true=已接管（调用方不要再跑 pageCross）；false=未接管
+   */
+  function pageMorph(out, inn, outBtn, inBtn, opts) {
+    opts = opts || {};
+    if (!inn) return false;
+    var D = dur(opts.duration || 'base');
+    if (!D) return false;
+    /* 移动端不做几何：≤930px 侧栏是覆盖式抽屉，按钮不在页面同一层，
+       从抽屉里飞出一张卡片观感是错的。交回 pageCross 走交叉淡入。 */
+    try { if (window.matchMedia('(max-width:930px)').matches) return false; } catch (e) {}
+    var outHero = pageHero(out);
+    var inHero = pageHero(inn);
+    // 两个标题区都拿不到（首进入 / 结构异常）→ 不接管
+    if (!inHero || !inBtn || !inBtn.getClientRects().length) return false;
+
+    var scope = opts.scope || inn.parentNode;
+    pageKill(scope);
+    var st = pageState(scope);
+    var gen = st.gen;
+    var anims = [];
+
+    var inRect = inHero.getBoundingClientRect();
+    var inBtnRect = inBtn.getBoundingClientRect();
+
+    /* 调用方（switchTab）在调本函数前**已经把旧页加了 hidden**，所以不能靠
+       `!out.classList.contains('hidden')` 判它是否在场 —— v2.1 的 pageCross 就是
+       这么判的，导致旧页其实从未参与过转场（只是被瞬间隐藏）。
+       这里自己把旧页放出来：摘 hidden → 脱流锁尺寸 → 立刻开始退场。
+       是否「真的有旧页」由调用方通过 out!==null 表达，不再看 hidden。 */
+    var outLive = null;
+    if (out && out !== inn) {
+      out.classList.remove('hidden');
+      outLive = out;
+    }
+
+    /* 新页壳：从导航按钮矩形长到标题区矩形。
+       真实页面本体先隐着，壳落定再显影 —— 否则真标题与壳会重影。 */
+    inn.style.opacity = '0';
+    var inFly = pageFlyMake(inBtnRect, inHero);
+    var inA = pageFlyAnim(inFly, inBtnRect, inRect, D, EASE, 0);
+    var inFade = inFly.animate([
+      { opacity: 1, offset: 0 },
+      { opacity: 1, offset: 0.84 },
+      { opacity: 0, offset: 1 }
+    ], {
+      /* 壳退场：几何到 84% 才开始化，给真页留出交接。
+         **offset 必须显式写**：三帧不给 offset 会平均分布到 33%/66%，
+         壳会在三分之一处就开始变透明，跟真页的 0.62D 起点错开成空档。 */
+      duration: D, easing: 'linear', fill: 'forwards'
+    });
+    var recInFly = { el: inn, anim: inFade, role: 'in-fly', fly: inFly };
+    st.anims.push(recInFly);
+
+    anims.push(Promise.all([inA.geo.finished, inFade.finished]).then(function () {
+      if (gen !== st.gen) return;
+      if (inFly.parentNode) inFly.parentNode.removeChild(inFly);
+      var i = st.anims.indexOf(recInFly);
+      if (i >= 0) st.anims.splice(i, 1);
+    }).catch(function () {}));
+
+    /* 真实页面：壳快落定时淡入（不用位移 —— 位移已经由壳表达了） */
+    var aIn = inn.animate([{ opacity: 0 }, { opacity: 1 }], {
+      duration: Math.round(D * 0.34), delay: Math.round(D * 0.62),
+      easing: EASE_OUT, fill: 'both'
+    });
+    var recIn = { el: inn, anim: aIn, role: 'in' };
+    st.anims.push(recIn);
+    anims.push(aIn.finished.then(function () {
+      if (gen !== st.gen) return;
+      inn.style.opacity = ''; inn.style.transform = '';
+      try { aIn.cancel(); } catch (e) {}
+      var i = st.anims.indexOf(recIn);
+      if (i >= 0) st.anims.splice(i, 1);
+    }).catch(function () {}));
+
+    /* 旧页壳：从旧标题区缩回旧按钮，本体同步快速淡出。
+       没有旧壳（首进入 / 旧页无标题）时只做本体淡出。 */
+    if (outLive) {
+      var outRect = outHero ? outHero.getBoundingClientRect() : null;
+      var outBtnRect = (outBtn && outBtn.getClientRects().length) ? outBtn.getBoundingClientRect() : null;
+      var outEl = outLive;
+
+      if (outRect && outBtnRect) {
+        /* 旧壳挂在脱流后的旧页之上：先把旧页脱流锁尺寸，再盖壳 */
+        var parent = outEl.parentNode;
+        var ox = outEl.offsetLeft, oy = outEl.offsetTop;
+        outEl.style.position = 'absolute';
+        outEl.style.left = ox + 'px';
+        outEl.style.top = oy + 'px';
+        outEl.style.right = 'auto';
+        outEl.style.width = parent.clientWidth + 'px';
+        outEl.style.pointerEvents = 'none';
+        outEl.style.zIndex = '1';
+
+        var outFly = pageFlyMake(outRect, outHero);
+        var outA = pageFlyAnim(outFly, outRect, outBtnRect, Math.round(D * 0.88), EASE, 0);
+        var outFade = outFly.animate([
+          { opacity: 1, offset: 0 },
+          { opacity: 0.92, offset: 0.72 },
+          { opacity: 0, offset: 1 }
+        ], {
+          duration: Math.round(D * 0.88), easing: 'linear', fill: 'forwards'
+        });
+        var recOutFly = { el: outEl, anim: outFade, role: 'outEl-fly', fly: outFly };
+        st.anims.push(recOutFly);
+        anims.push(Promise.all([outA.geo.finished, outFade.finished]).then(function () {
+          if (gen !== st.gen) return;
+          if (outFly.parentNode) outFly.parentNode.removeChild(outFly);
+          var i = st.anims.indexOf(recOutFly);
+          if (i >= 0) st.anims.splice(i, 1);
+        }).catch(function () {}));
+
+        // 旧页本体：比壳更快退，避免与壳重影
+        var aOut = outEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: Math.round(D * 0.38), easing: EASE, fill: 'forwards'
+        });
+        var recOut = { el: outEl, anim: aOut, role: 'outEl' };
+        st.anims.push(recOut);
+        anims.push(aOut.finished.then(function () {
+          if (gen !== st.gen) return;
+          outEl.classList.add('hidden');
+          outEl.style.opacity = ''; outEl.style.transform = '';
+          outEl.style.position = ''; outEl.style.left = ''; outEl.style.top = '';
+          outEl.style.right = ''; outEl.style.width = '';
+          outEl.style.pointerEvents = ''; outEl.style.zIndex = '';
+          try { aOut.cancel(); } catch (e) {}
+          var i = st.anims.indexOf(recOut);
+          if (i >= 0) st.anims.splice(i, 1);
+        }).catch(function () {}));
+      } else {
+        // 没有旧壳可做：旧页纯淡出，仍然要脱流锁位
+        var parent2 = outEl.parentNode;
+        var ox2 = outEl.offsetLeft, oy2 = outEl.offsetTop;
+        outEl.style.position = 'absolute';
+        outEl.style.left = ox2 + 'px';
+        outEl.style.top = oy2 + 'px';
+        outEl.style.right = 'auto';
+        outEl.style.width = parent2.clientWidth + 'px';
+        outEl.style.pointerEvents = 'none';
+        outEl.style.zIndex = '1';
+        var aOut2 = outEl.animate([{ opacity: 1 }, { opacity: 0 }], {
+          duration: Math.round(D * BEAT.pageOut), easing: EASE, fill: 'forwards'
+        });
+        var recOut2 = { el: outEl, anim: aOut2, role: 'outEl' };
+        st.anims.push(recOut2);
+        anims.push(aOut2.finished.then(function () {
+          if (gen !== st.gen) return;
+          outEl.classList.add('hidden');
+          outEl.style.opacity = ''; outEl.style.transform = '';
+          outEl.style.position = ''; outEl.style.left = ''; outEl.style.top = '';
+          outEl.style.right = ''; outEl.style.width = '';
+          outEl.style.pointerEvents = ''; outEl.style.zIndex = '';
+          try { aOut2.cancel(); } catch (e) {}
+          var i = st.anims.indexOf(recOut2);
+          if (i >= 0) st.anims.splice(i, 1);
+        }).catch(function () {}));
+      }
+    }
+
+    return true;
   }
 
   /**
@@ -1000,6 +1250,8 @@
     flip: flip, cancelFlies: cancelFlies, dolly: dolly, cancelDolly: cancelDolly,
     // v2.1 页面级转场
     pageCross: pageCross, pageKill: pageKill,
+    // v2.4 页面几何转场（标题区壳飞行）：返回 false 表示未接管，调用方回退 pageCross
+    pageMorph: pageMorph, pageHero: pageHero,
     sheetIn: sheetIn, sheetOut: sheetOut, sheetKill: sheetKill,
     // 合成层
     enter: enter, leave: leave, staggerEnter: staggerEnter,

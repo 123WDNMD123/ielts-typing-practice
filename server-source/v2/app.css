@@ -70,7 +70,7 @@ html[data-motion="full"] .page-heading h1{background:linear-gradient(100deg,var(
 #focusCapsule b{color:var(--text);font-size:15px;margin-right:4px;font-variant-numeric:tabular-nums}
 #focusExit{display:none;position:fixed;top:14px;right:16px;z-index:60;min-height:34px;padding:6px 14px;font-size:12px;border-radius:999px;border:1px solid var(--border);background:color-mix(in srgb,var(--card) 88%,transparent);color:var(--muted);box-shadow:var(--shadow)}
 #focusExit:hover{color:var(--text);border-color:var(--primary-edge)}
-/* 半专注：收侧栏与页头，保留打字卡。
+/* 半专注（v2.4 起是唯一的专注档）：收侧栏与页头，保留打字卡 + 曲线 + 进度条。
    页头/侧栏一律用 opacity+visibility（不用 display:none）——镜头拉远时它们要能淡入回来 */
 html.focus-half .sidebar{transform:translateX(-103%);visibility:hidden}
 html.focus-half .main{margin-left:0}
@@ -79,34 +79,27 @@ html.focus-half #keyboard{display:none}
 html.focus-half #liveStats{display:none}
 html.focus-half #focusCapsule{display:flex}
 html.focus-half #focusExit{display:block}
-/* 全屏专注（镜头终点）：打字卡铺满视口，只留文本+曲线+细进度条 */
-html.focus-full .sidebar{transform:translateX(-103%);visibility:hidden}
-html.focus-full .studio-header,html.focus-full .page-heading{opacity:0;visibility:hidden;pointer-events:none}
-html.focus-full .main{margin:0;padding:0}
-html.focus-full #typingSection{position:fixed;inset:0;z-index:55;margin:0;padding:0}
-html.focus-full #typingSection>.typing-card{position:absolute;inset:0;margin:0;border:none;border-radius:0;box-shadow:none;display:flex;flex-direction:column;padding:64px clamp(18px,6vw,90px) 26px;background:var(--bg)}
-html.focus-full .panel-kicker,html.focus-full .session-header,html.focus-full .material-title,html.focus-full .live-hint,html.focus-full #liveStats,html.focus-full #keyboard{display:none}
-/* 全屏态文本区「填满剩余高度」：flex:1 1 0 + min-height:0 + max-height:none。
-   反面教训一（末尾帧跳变根因之二）：原 max-height:calc(100vh - 220px) 是魔法常量，
-   算出 680px，而内容盒实际剩余 724px —— 飞行末帧按剩余空间写 724，落定交还 CSS 又被压回 680，
-   文本区与曲线/进度条整体瞬跳 43px。
-   反面教训二（basis 陷阱）：改 flex:1 1 auto 后 basis 取内容高（实测 1034px），
-   超出容器便触发 flex 收缩，把兄弟一起压扁——曲线 56→39.9px、进度条 6→4.8px，
-   曲线标签与空态提示文字叠压。故 basis 必须为 0（只吃剩余空间、绝不按内容参与分配），
-   并给曲线/进度条 flex-shrink:0 上双保险：文本区永远只拿剩余高度，兄弟尺寸恒定。 */
-html.focus-full #typeArea{flex:1 1 0;min-height:0;max-height:none;overflow:auto;margin:0}
-html.focus-full #liveCurveWrap{flex:0 0 auto;height:56px;margin-top:12px}
-html.focus-full #progressBar{flex:0 0 auto;margin-top:12px}
-html.focus-full #focusCapsule{display:flex}
-html.focus-full #focusExit{display:block}
-html.focus-full .ambient-bg i{opacity:.7}
+/* v2.4：全屏档（focus-full）已删除。它原先的独占内容有四类，逐项交代去向 ——
+   ① `.panel-kicker/.session-header/.material-title/.live-hint{display:none}`
+      与 `#liveCurveWrap{height:56px}` / `#progressBar{margin-top:12px}`：
+      **只属于全屏档，已随之删除**。我一度把它们并进 focus-half，实测错了 ——
+      半专注本来是要「看得见正在练什么」，藏掉会话标题会让标题区整块消失；
+      曲线压到 56px 也是全屏铺满时才需要的省位，半专注下 64px 默认值本就合适。
+      半专注的规则清单就此回到与 v2.3.1 逐条一致（8 条，无一增减）。
+   ② `#typingSection{position:fixed;inset:0}` 与卡片 `position:absolute;inset:0`：
+      这是「铺满视口」的本体，删档即删。保留它会把半专注的卡片顶出正常文档流。
+   ③ `#typeArea{flex:1 1 0;max-height:none}`：同上，配套铺满。删。
+   ④ `#focusDolly` 的 0.7 不透明度与 `.depth-full` 的弱虚化：随档删除，
+      景深只剩 0.55 一档（见下方 #focusDolly 规则）。 */
 /* ===== 一镜到底（focusDolly）=====
-   0↔1↔2 全程由 JS 单一时钟驱动：卡片外框 left/top/width/height 连续插值（不做 scale，
+   0↔1 全程由 JS 单一时钟驱动：卡片外框 left/top/width/height 连续插值（不做 scale，
    文字永不畸变）。内部组件与外框同拍：文本区宽高每帧由当帧外框推导（右缘/底缘永远
    贴边框内缘），辅助行高度/外边距、内边距/描边、曲线/进度条同步插值——
    推近不留白缝、拉远不穿出边框，一个镜头推到底，没有第二次起跳。
    页头、侧栏、光斑、键盘、胶囊全部挂在同一条时间线上。
-   飞行中（.focus-dolly）由 JS 逐帧写值，故关闭相关 CSS 过渡避免双重驱动。 */
+   飞行中（.focus-dolly）由 JS 逐帧写值，故关闭相关 CSS 过渡避免双重驱动。
+   v2.4：档位由三档减为两档，但 0↔1 之间仍有真实几何变化（margin-left 与侧栏滑出、
+   卡片换位），故这条单时钟镜头原样保留，不做退化。 */
 /* 合成层：外框逐帧改尺寸会让整卡（~500 字符 + 背景 + 阴影）重绘，实测 Paint 6.8ms/帧 → 掉帧。
    把卡片与文本区各自提升为独立合成层（translateZ 提层，不改视觉），尺寸变化只走合成不重绘。
    注意 will-change 只列 transform/opacity——left/top/width/height 不可合成，列上去反而强制重绘。 */
@@ -141,7 +134,7 @@ html.focus-dolly .studio-footer{opacity:0}
 /* 显隐由「专注档位」驱动，不由 focus-dolly 驱动 ——
    focus-dolly 只是**飞行期间**的临时类（落定即摘），拿它做常驻层选择器会导致
    落定瞬间层失效（实测：飞行中有、落定后 bf=none、z-index=auto）。
-   真正的档位类是 focus-half / focus-full（由 focusRootLevel 维持）。 */
+   真正的档位类是 focus-half（由 focusRootLevel 维持；v2.4 起只剩这一档）。 */
 #focusDolly{
   position:fixed;
   inset:0;
@@ -155,17 +148,11 @@ html.focus-dolly .studio-footer{opacity:0}
   will-change:opacity;
   transform:translateZ(0);
 }
-html.focus-half #focusDolly,html.focus-full #focusDolly{display:block}
+html.focus-half #focusDolly{display:block}
 /* 落定后的静态值：必须与 focusDolly 飞行末帧写入的一致，
    否则清内联的那一帧会「跳」一下（这是 v1.7.2 反面教训二第 4 条的同类坑）。
-   JS 侧 depthTo = 1档 0.55 / 2档 0.7，此处逐档对齐。 */
+   JS 侧 depthTo 1档写 0.55，此处对齐。 */
 html.focus-half #focusDolly{opacity:.55}
-html.focus-full #focusDolly{opacity:.7}
-/* 全屏（2 档）背景已淡到近黑，虚化幅度减弱 —— 全屏要的是「静」不是「糊」 */
-html.focus-full #focusDolly.depth-full{
-  backdrop-filter:blur(8px) saturate(1.08) brightness(.82);
-  -webkit-backdrop-filter:blur(8px) saturate(1.08) brightness(.82);
-}
 /* off 档：根本不进镜头，层也不该出现（防御性兜底） */
 html[data-motion="off"] #focusDolly{display:none}
 /* 非飞行态的环境过渡（lite 档与 0→1 的兜底）；full 档飞行时由下面的 none 接管 */
@@ -189,13 +176,12 @@ html.focus-dolly[data-motion] .studio-footer{transition:none}
 html.focus-dolly[data-motion] #focusCapsule,html.focus-dolly[data-motion] #focusExit{animation:none;transition:none}
 /* 景深期间停掉光斑循环：backdrop-filter 与常驻动画同屏会让浏览器每帧重算整屏模糊
    （README 性能红线第 3 条）。
-   注意这里必须绑在**档位类** focus-half/focus-full 上，不能绑 focus-dolly ——
+   注意这里必须绑在**档位类** focus-half 上，不能绑 focus-dolly ——
    focus-dolly 只在飞行期间存在（落定即摘），绑它会出现「飞行中静止、落定后光斑又转起来」
    的漏洞：此刻 backdrop-filter 还在，红线照样被踩（实测 ambAnim 从 none 回到 ambA）。
-   档位类由 focusRootLevel 维持，覆盖半专注与全屏的全生命周期。
+   档位类由 focusRootLevel 维持，覆盖半专注的全生命周期。
    特异性 (0,3,1) 高于 ambA/B/C 的 (0,2,1)，且置于其后，确保压制成立。 */
 html.focus-half[data-motion] .ambient-bg i,
-html.focus-full[data-motion] .ambient-bg i,
 html.focus-dolly[data-motion] .ambient-bg i{animation:none}
 @keyframes capsuleIn{from{opacity:0}to{opacity:1}}
 @media(max-width:650px){
@@ -204,9 +190,14 @@ html.focus-dolly[data-motion] .ambient-bg i{animation:none}
   #focusCapsule b{font-size:13px}
   #focusCapsule .fc-err{display:none}
   #focusExit{padding:8px 12px;top:auto;bottom:14px;right:12px}
-  html.focus-full #typingSection>.typing-card{padding:58px 16px 64px}
-  /* 窄屏同样用 flex 填满剩余高度，不再用魔法常量封顶（否则落定又会压缩跳变） */
-  html.focus-full #typeArea{max-height:none}
+  /* v2.4：这里原本有两条绑定 focus-full 的规则（卡片大内边距 + 解除 typeArea 的
+     max-height 封顶），是「全屏档卡片铺满视口」的配套。全屏档删除后我一度把它们
+     改绑到 focus-half，实测是错的 —— 半专注并不铺满视口：
+       · max-height:none 让移动端文本区按全文高度撑开，实测卡片 4170px、文本区
+         3960px、bottomGap −3392px，整页被一段长文本拉成一张巨卡；
+       · 大内边距（58/16/64）在 390px 宽下把可用宽度进一步挤掉。
+     正确做法是**整段删除**：让半专注回到 `#typeArea{max-height:46vh}` 的基础约束，
+     这也是旧版半专注的真实形态（v1.8 基线 桌面 414 / 移动 388.23 即由此得出）。 */
 }
 /* 分享卡面板 */
 @supports not (color:color-mix(in srgb,red 50%,blue)){#focusCapsule,#focusExit{background:var(--card)}}
