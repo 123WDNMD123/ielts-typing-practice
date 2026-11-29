@@ -8,8 +8,8 @@
 ## 0. TL;DR
 
 - **是什么**：雅思打字练习 Web 应用，生产 http://47.120.61.237:8000/（阿里云 ECS，无 HTTPS）
-- **当前**：无在途任务。v2.4 已上线验证（112 项判据）
-- **第一件事**：跑 A1 确认基线，再问用户下一个需求（第 7 节）
+- **当前**：无在途任务。v2.4 已上线验证（112 项判据）。**A1 已由接手模型复验通过**（见变更记录）
+- **第一件事**：A2 —— 问用户下一个需求方向（第 7 节），**不要自行挑方向开工**
 - **绝不能碰**：生产 `data.db`；真实用户数据（`records` 3 / `favorites` 3 / `prefs` 23）；性能红线（第 4 节）
 - **验证**：`python3 server-source/v2/build-release.py` + `accept.js` 期望 38 PASS / 0 FAIL
 - **技术栈**：Python 3.11 标准库 + 原生 JS，**后端零第三方依赖、前端零构建**
@@ -47,6 +47,10 @@
 | 错词回流 / 生词本筛选 / 三档面板 | 18/18 · 11/11 · 7/7 |
 | 剥离安全 / README | `verify-strip.js` 6/6（303 函数全等）· `check-readme.py` 8/8 |
 | 线上哈希 / 探针清理 | 三文件逐字节一致；id 43/44/45 已删且 records/favorites/prefs 零变化 |
+
+**线上哈希基线**（2026-11-29 17:34 实测，sha256 前 16 位，`curl --compressed` 解码后比对）：
+index `0401678c` / tokens `eadfc640` / app.css `ccb9b5df` / data `5ce87981` / motion `8a4b9cad` / app `4146d632`。
+本地 `release/` 重构建后应与此六值全等，不等说明源码已改但未发布。
 
 ### 2.2 进行中
 
@@ -163,11 +167,12 @@
 
 | 路径 | 职责 |
 |---|---|
-| `server-source/server.py` | 后端全部：路由、SQLite 建表迁移、鉴权、静态服务（1240 行） |
+| `server-source/server.py` | 后端全部：路由、SQLite 建表迁移、鉴权、静态服务（1234 行） |
 | `server-source/v2/app.js` | 业务：练习流程、专注镜头、页面切换调度（`switchTab` L26、`animatePage` L77） |
 | `server-source/v2/motion.js` | 动效引擎（`pageMorph` L590、`pageKill` L478） |
 | `server-source/v2/app.css` | 样式；半专注 10 条规则是契约 |
 | `build-release.py` / `verify-strip.js` / `check-readme.py` | 构建 / 剥离门禁 / README 门禁 |
+| `.workbuddy-ai/verify/` | **46 个探针脚本**（不在项目根，别去 `verify/` 找）。`accept.js` 是全量验收门禁，`diag-*.js` 专项，`probe-clean.py` 清理探针账号（内置断言+dry-run） |
 | `README.md` | 面向人的完整文档（版本历史、部署、判据），改动须过门禁 |
 | `.workbuddy-ai/memory/MEMORY.md` | **长期记忆，密度比本档案高——先读它** |
 
@@ -178,3 +183,4 @@
 | 日期 | 模型 | 变更摘要 |
 |---|---|---|
 | 2026-11-29 | deepseek-v4.1-flash-1017 | 初始交接档案。v2.4 已上线（112 项判据），探针已清，无在途任务 |
+| 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 冷启动核查通过：`build-release.py` 无报错、`accept.js` 38/38、`check-readme.py` 8/8、线上六文件逐字节一致；补线上哈希基线、探针目录行；修正 `server.py` 行数 1240→1234；`verify-strip.js` 未复验 |
