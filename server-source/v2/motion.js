@@ -177,35 +177,7 @@
   var easeFn = bezier(_ease.pts[0], _ease.pts[1], _ease.pts[2], _ease.pts[3]);
   var easeOutFn = bezier(_easeOut.pts[0], _easeOut.pts[1], _easeOut.pts[2], _easeOut.pts[3]);
 
-  /* ---------- ② 预模糊双层（机制④） ----------
-     不动画 blur：准备好清晰层与预模糊层，只交叉切 opacity。
-     大尺寸常驻 blur 是性能红线，这里彻底规避。 */
-  function ensureBlurLayer(host, opts) {
-    opts = opts || {};
-    var cls = opts.className || 'motion-blur-layer';
-    var layer = null;
-    for (var i = 0; i < host.children.length; i++) {
-      if (host.children[i].classList.contains(cls)) { layer = host.children[i]; break; }
-    }
-    if (!layer) {
-      layer = document.createElement('div');
-      layer.className = cls;
-      layer.setAttribute('aria-hidden', 'true');
-      host.appendChild(layer);
-    }
-    return layer;
-  }
-
-  /** 背景虚化开关：只切 opacity，blur 值恒定 */
-  function setBackdropBlur(host, on, ms) {
-    var layer = ensureBlurLayer(host);
-    var d = ms == null ? dur('base') : ms;
-    layer.style.transition = d ? ('opacity ' + d + 'ms ' + EASE) : 'none';
-    layer.style.opacity = on ? '1' : '0';
-    return layer;
-  }
-
-  /* ---------- ③ 飞行克隆层 FLIP（机制①②③） ----------
+  /* ---------- ② 飞行克隆层 FLIP（机制①②③） ----------
      只用于内容静态的转场。调用方给出 from / to 两个矩形，
      本函数克隆源元素、绝对定位、用 WAAPI 插值几何，落定后移除克隆。 */
 
@@ -337,7 +309,7 @@
     Array.from(activeFlies.keys()).forEach(cleanupFly);
   }
 
-  /* ---------- ④ 单 rAF 逐帧通道（内容必须活着时用） ----------
+  /* ---------- ③ 单 rAF 逐帧通道（内容必须活着时用） ----------
      与 FLIP 共用缓动与时长令牌，但几何由调用方逐帧写真实 DOM。
      内含 demo 没有、但本项目实测必需的两条保护：
        · 首帧时间戳锚定（rAF 的 now 可能早于调用时刻，否则首帧 raw 为负→缓动外插→反向回弹）
@@ -356,7 +328,11 @@
    * @returns {number} 本次镜头代号
    */
   function dolly(cfg) {
-    var D = dur(cfg.duration == null ? 'macro' : cfg.duration);
+    // 数字 = 调用方已算好的最终毫秒，不再按档位二次折算
+    // （否则 lite 档会被减半两次：调用方折算一次、这里再折一次）。
+    var D = typeof cfg.duration === 'number'
+      ? Math.max(0, cfg.duration)
+      : dur(cfg.duration == null ? 'macro' : cfg.duration);
     var ease = cfg.ease || easeFn;
 
     // 中断安全：先停旧时钟再自增代号，过期 step 凭代号自动退出
@@ -401,7 +377,7 @@
     dollyState.gen++;
   }
 
-  /* ---------- ⑤ 通用入场 / 退场（只走合成层） ---------- */
+  /* ---------- ④ 通用入场（只走合成层） ---------- */
 
   /** 元素入场：translate + opacity，绝不 scale 大尺寸常驻层 */
   function enter(el, opts) {
@@ -414,41 +390,20 @@
     var a = el.animate([
       { opacity: 0, transform: 'translate(' + dx + 'px,' + dy + 'px)' },
       { opacity: 1, transform: 'translate(0,0)' }
-    ], { duration: D, delay: opts.delay || 0, easing: EASE_OUT, fill: 'both' });
+    /* fill:'backwards' 而不是 'both'：delay 期间保持起始态（错峰必需），
+       落定后填充自动失效，不必再 cancel()。原来的 'both' + cancel 要在同一个
+       微任务里「先撤填充、再清内联」，靠元素自然值兜底才不闪；一旦祖先带
+       opacity 或 CSS 另有 fill-mode，这一帧就会露出来。 */
+    ], { duration: D, delay: opts.delay || 0, easing: EASE_OUT, fill: 'backwards' });
     return a.finished.then(function () {
-      try { a.cancel(); } catch (e) {}
       el.style.opacity = ''; el.style.transform = '';
     }).catch(function () {});
   }
 
-  function leave(el, opts) {
-    opts = opts || {};
-    var D = dur(opts.duration || 'micro');
-    if (!el) return Promise.resolve();
-    if (!D) { el.style.opacity = '0'; return Promise.resolve(); }
-    var dy = opts.dy == null ? -6 : opts.dy;
-    var a = el.animate([
-      { opacity: 1, transform: 'translate(0,0)' },
-      { opacity: 0, transform: 'translate(0,' + dy + 'px)' }
-    ], { duration: D, easing: EASE, fill: 'forwards' });
-    return a.finished.catch(function () {});
-  }
+  /* 列表错峰不在这里再提供批量接口：唯一调用方 playIn 需要「滚进视口才播」的
+     逐项调度（保留各自 index 延迟），批量 API 反而用不上。错峰数学只有 playIn 一处。 */
 
-  /** 列表错峰入场：每项延迟 index×step，上限 maxDelay 防长列表拖尾。
-      step 默认取令牌 --motion-base-stagger（28ms），与 CSS 侧 --stagger-step 同源。
-      maxDelay 用 8×step（216ms ≈ 原 220）：长列表到第 8 项就不再往后推，
-      否则 60 条语料会拖出 1.7 秒的尾巴，末项还没出来用户已经滚走了。 */
-  function staggerEnter(els, opts) {
-    opts = opts || {};
-    var step = opts.step == null ? STAGGER.step : opts.step;
-    var maxDelay = opts.maxDelay == null ? step * 8 : opts.maxDelay;
-    var arr = Array.from(els || []);
-    return Promise.all(arr.map(function (el, i) {
-      return enter(el, Object.assign({}, opts, { delay: Math.min(i * step, maxDelay) }));
-    }));
-  }
-
-  /* ---------- ⑥ v2.1 页面级转场（手机应用式，纯合成层） ----------
+  /* ---------- ⑤ v2.1 页面级转场（手机应用式，纯合成层） ----------
      两条通道，同一节奏源（EASE + 时长令牌），开与关互逆呼应：
 
      · pageCross(out, inn, dir)  栏目/页面切换的双页交叉：
@@ -1175,7 +1130,7 @@
     }).catch(function () {});
   }
 
-  /* ---------- ⑦ 弹窗开合（v2.1 统一：与 sheet 同节奏，开合互逆） ----------
+  /* ---------- ⑥ 弹窗开合（v2.1 统一：与 sheet 同节奏，开合互逆） ----------
      成绩结算 / 改密等居中弹窗。入场 base、退场 base×0.72（与 sheetOut 同比例），
      曲线族一致（入 EASE_OUT / 出 EASE），位移方向互逆（下进下出）。
      每面板独立在途记录（WeakMap），代际号防「关到一半又开」的竞态。
@@ -1254,10 +1209,8 @@
     pageMorph: pageMorph, pageHero: pageHero,
     sheetIn: sheetIn, sheetOut: sheetOut, sheetKill: sheetKill,
     // 合成层
-    enter: enter, leave: leave, staggerEnter: staggerEnter,
+    enter: enter,
     modalIn: modalIn, modalOut: modalOut, modalKill: modalKill,
-    // 预模糊
-    setBackdropBlur: setBackdropBlur, ensureBlurLayer: ensureBlurLayer,
     // 工具
     localRect: localRect,
     // 探针钩子

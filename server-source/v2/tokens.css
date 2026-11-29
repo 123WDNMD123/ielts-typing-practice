@@ -68,7 +68,7 @@
   --motion-base-tap:90ms;      /* 按压反馈，比 micro 更短，手感才锐利 */
 
   /* ③ 错峰
-     step：列表逐项延迟基数（与 staggerEnter 默认值同源）。
+     step：列表逐项延迟基数（app.js 的 playIn 读它做错峰）。
      ratio：同一容器内 2~3 层元素的分层浮现比例，0 / 0.18D / 0.34D。 */
   --motion-base-stagger:28ms;
   --stagger-ratio-mid:0.18;
@@ -141,15 +141,6 @@ html[data-motion="off"]{
   backface-visibility:hidden;
 }
 
-/* 预模糊双层：blur 是静态滤镜，只切 opacity。
-   绝不对 blur 本身做动画 —— 大尺寸常驻 blur 是性能红线。 */
-.motion-blur-layer{
-  position:absolute;
-  inset:0;
-  pointer-events:none;
-  opacity:0;
-  filter:blur(28px) saturate(1.35) brightness(.82);
-  transform:scale(1.18) translateZ(0);
-  will-change:opacity;
-}
-html[data-motion="off"] .motion-blur-layer{display:none}
+/* 预模糊的机制已并入专注景深层（#focusDolly，见 app.css）：
+   blur 是静态滤镜，只切 opacity —— 绝不对 blur 本身做动画，大尺寸常驻 blur 是性能红线。
+   原 .motion-blur-layer 规则与引擎的 setBackdropBlur() 从未被调用，v2.5 一并删除。 */

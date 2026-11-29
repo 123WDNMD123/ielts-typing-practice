@@ -766,16 +766,18 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>ESC_MAP[c]);
      · 打字区每次 beginSession 都重建 #typeArea 的字符
      · 生词本、成绩页、全班记录都在 render 后才被切到前台
    CSS 动画不等元素可见，等用户真看到时它早跑完了 —— 于是「有动画」的
-   页面看起来仍然是直切。这是 v2.1 里 staggerEnter 调用数为 0 的隐性原因：
-   就算接上去也没用，因为播放时机不对。
+   页面看起来仍然是直切。这是 v2.1 里错峰入场形同虚设的隐性原因：
+   就算挂了动画也没用，因为播放时机不对。
 
    解法：渲染完只标记，等元素真的可见时再播。playIn(el) 是唯一入口：
      · off 档 / 元素不可见 / 元素已在视口外 → 什么都不做（不浪费帧）
-     · 可见 → 交给引擎的 staggerEnter，逐项 index×step 错峰
+     · 可见 → 交给引擎的 enter()，逐项 index×step 错峰
+   错峰数学只在这里实现一次：引擎不再提供批量 staggerEnter —— 本函数要为
+   每个元素单独挂 IntersectionObserver 并在滚入时才播，批量 API 反而用不上。
    用 IntersectionObserver 而不是同步判断：长列表首屏外的项滚动进来时
    才播，避免 60 条语料在不可见时把 60 个 WAAPI 动画全排上。
 
-   注意：本函数只负责「入场」。退场（leave）不在这里做 —— 列表项都是
+   注意：本函数只负责「入场」。退场不在引擎里做 —— 列表项都是
    被 innerHTML 整体替换的，退场没有可停留的实体，强行做只会看到残影。 */
 
 let playInObserver = null;
@@ -793,8 +795,8 @@ function playIn(container, selector, opts){
   }
 
   const cfg = Object.assign({ dy: 8, duration:'base' }, opts || {});
-  const step = E.STAGGER.step || 28;
-  const cap = step * 8;   // 长列表到第 8 项后不再累加，避免 60 条拖出 1.7 秒尾巴
+  const step = E.STAGGER.step || 28;   // 与 CSS --stagger-step 同源（lite 档由引擎减半）
+  const cap = step * 8;   // 第 8 项后不再累加：60 条语料否则会拖出 1.7 秒尾巴
   const play = (el, i) => E.enter(el, Object.assign({}, cfg, {
     delay: Math.min(i * step, cap) + (cfg.delay || 0)
   }));
@@ -1869,10 +1871,10 @@ function syncSoundUI(){
    落定交还 CSS 时几何完全重合，零突跳。
    中断安全：起点取「当前已写入的视觉值」，快速连按 Esc 从现状续接。 */
 let focusLevel = 0;
-let focusDollyRaf = 0;
-let focusDollyDefer = 0;    // 0→1 延后一帧起镜的句柄（让建 DOM 的首布局先完成）
-let focusDollyGen = 0;      // 镜头代号：每次起镜自增，过期 step 凭此自动退出（中断/连按 Esc 防竞态）
 let focusDollyNow = null;   // 飞行中最近一帧写入的镜头状态
+/* v2.5：镜头时钟交给引擎（StudioMotionEngine.dolly）后，本文件不再自建 rAF 循环，
+   也不再维护 focusDollyRaf / focusDollyGen —— 那会与引擎的 dollyState.gen 形成两套
+   并行的竞态机制。现在只剩「当帧几何快照」这一个状态。 */
 /* v2.0：时长与缓动改由 motion.js 统一令牌供给，与 Tab 转场/弹窗/卡片同一套节奏。
    原值 520/400ms + easeInOutCubic 已并入 --dur-macro(500ms) + cubic-bezier(.32,.72,0,1)。
    注意：这里只换「时间源」，逐帧几何插值逻辑一律不动 ——
@@ -2102,7 +2104,7 @@ function focusPrewarmCancel(){
    飞行中一律退出，落定后 focusDolly 会重新排预热 —— 否则预热帧与镜头帧相撞掉帧。 */
 function focusPrewarmAllowed(){
   if(!kbPanelVisible('typingSection') || !S.text) return false;
-  return !focusDollyNow && !focusDollyDefer;
+  return !focusDollyNow;
 }
 /* v2.4：原为 [0, 1, 2] 三档，全屏档删除后只剩 0/1。
    多保留一个 2 会白跑一次「强制同步重排」的昂贵量测（30~70ms），且 focusMeasureEnter(2)
@@ -2218,7 +2220,7 @@ function focusDollyApply(s){
 
    为什么不用 blur 动画：README 性能红线明令「大尺寸常驻动画元素不使用 blur 滤镜」。
    blur 的半径变化会强制每帧重算整块模糊（与尺寸成正比，全屏时极贵）。
-   做法与引擎的 setBackdropBlur 同源：**滤镜值恒定，只动 opacity**。
+   做法即引擎头注释的「不动画 blur，只切 opacity」：**滤镜值恒定**。
    整层预模糊一次（浏览器只需在层创建时算一遍），之后每帧只改一个合成层的不透明度。
 
    为什么是 backdrop-filter 而不是复制内容再模糊：
@@ -2247,12 +2249,10 @@ function focusChromeEls(){
     footer: document.querySelector('.studio-footer')
   };
 }
-/* 停时钟 + 作废在途镜头：代号自增让任何过期 step 自行退出（含尚未起飞的延后镜头）。
-   连按 Esc / 中断续接都靠这一步防竞态，必须先停 raf 再自增。 */
+/* 停时钟 + 作废在途镜头：引擎 cancelDolly() 取消 rAF 并自增代号，任何过期帧自行退出。
+   连按 Esc / 中断续接都靠这一步防竞态。 */
 function focusDollyAbort(){
-  if(focusDollyRaf){ cancelAnimationFrame(focusDollyRaf); focusDollyRaf = 0; }
-  if(focusDollyDefer){ cancelAnimationFrame(focusDollyDefer); focusDollyDefer = 0; }
-  focusDollyGen++;
+  if(window.StudioMotionEngine) StudioMotionEngine.cancelDolly();
   focusDollyNow = null;
 }
 /* chrome 各元素要交还的内联属性清单（顺序即清理顺序）。
@@ -2291,12 +2291,9 @@ function focusDollyClear(){
 function focusDolly(level, duration){
   level = Math.max(0, Math.min(1, level | 0));
   const root = document.documentElement, card = focusCard();
-  // 中断安全：先停掉上一条镜头的时钟再自增代号——过期 step 凭代号自动退出，
-  // 不会与新镜头同时写值，也不会在落定时用旧目标覆盖新状态（连按 Esc 防竞态）。
-  if(focusDollyRaf){ cancelAnimationFrame(focusDollyRaf); focusDollyRaf = 0; }
-  if(focusDollyDefer){ cancelAnimationFrame(focusDollyDefer); focusDollyDefer = 0; }
+  /* 中断安全交给引擎：E.dolly() 起手先停旧时钟再自增代号，过期帧自行退出；
+     本函数不再自己维护 raf 句柄与代号（v2.5 合并两套竞态机制）。 */
   focusPrewarmCancel();   // 飞行期间绝不预热：撤销在途量测，落定后重排
-  const gen = ++focusDollyGen;
   const flying = !!focusDollyNow;
   // 起点 natural=true：隐藏辅助行补自然高度，收拢/展开两端才是真实静态布局。
   // 探针成本落在起镜帧（0→1 约一次重排），预热缓存命中时目标端零探针。
@@ -2361,24 +2358,15 @@ function focusDolly(level, duration){
     // 景深：纯合成层透明度推进（滤镜恒定，不随帧重算）
     if(depthEl){ depthEl.style.opacity = lerp(depthFrom, depthTo, t); }
   };
-  // v2.0：时长交由统一引擎按档位换算（full 原值 / lite ×0.5 / off 0）。
-  // 专注模式的几何动画仅 full 档启用（见 focusSet），故此处实际只会拿到 full 值；
-  // 走引擎口径是为了让「时长令牌」成为全站唯一时间源，避免各处各写常量。
-  const dur = Math.max(140, (window.StudioMotionEngine
-    ? StudioMotionEngine.dur(duration || FOCUS_DOLLY_MS)
-    : (duration || FOCUS_DOLLY_MS)));
-  let t0 = 0;   // 首帧时间戳锚定：rAF 的 now 可能早于按键任务里的 performance.now()，
-                // 若以按键时刻为 t0，首帧 raw 会为负 → 缓动外插 → 宽度反向回弹。以首帧 now 为 t0 杜绝。
-  // 首帧立即落到起点（卡片几何 + chrome 透明度同步写），避免第一帧出现目标布局闪现：
-  // 目标类已切换（如 1→0 移除 focus-half 会让键盘变可见），必须同帧把 chrome 钉回起点值。
-  focusDollyNow = from;
-  focusDollyApply(from);
-  applyChrome(0);
-  const step = now => {
-    if(gen !== focusDollyGen) return;   // 已被新镜头取代：立即退出，不再写值/落定
-    if(!t0) t0 = now;
-    const raw = Math.max(0, Math.min(1, (now - t0) / dur));
-    const t = FOCUS_EASE(raw);
+  /* 时长：调用方给毫秒就用它，否则用专注镜头默认值。v2.4 起只有 full 档会走到这里
+     （focusCanAnimate 已限定），引擎对数字时长按「最终毫秒」处理，不再二次折算。 */
+  const durMs = duration || FOCUS_DOLLY_MS;
+
+  /* v2.5：时钟交给引擎 —— 「首帧时间戳锚定」与「末帧 performance.now() 复核」这两条
+     保护只在 motion.js 的 dolly() 里存一份。此前本函数自建 rAF 循环 + focusDollyGen，
+     与引擎的 dollyState.gen 是两套并行的竞态机制（history：末帧跳变六因之一）。
+     现在本函数只提供几何与 chrome 的逐帧写入，不再管时间轴。 */
+  const frame = (t, now) => {
     // 外框 left/top/width/height 全程连续插值 → 落定帧与目标静态几何重合，无突跳。
     // 边框位置关系：内边距/描边/辅助行高度与外边距/曲线/进度条全部同拍插值，
     // 文本区宽高在 focusDollyApply 里由「当帧」外框推导（右缘/底缘永远贴边框内缘）。
@@ -2411,29 +2399,9 @@ function focusDolly(level, duration){
     focusDollyNow = s;
     applyChrome(t);
     try{ liveCurveDraw(now); }catch(e){}   // 曲线画布随当帧尺寸重绘，避免拉伸糊化
-    /* 末帧判定必须用「实际时刻」而非 rAF 传入的 now（末尾帧跳变根因之四）：
-       rAF 的 now 是帧起始时间戳，回调执行时已过去若干毫秒；用它算 raw，
-       最后一帧常停在 0.96~0.99 就满足落定条件。几何因 easeInOutCubic 尾段平坦
-       几乎看不出（dw/dh=0），但 chrome 的 opacity 是线性映射，
-       实测页头停在 0.69 / 0.37 就被清内联 → 落定瞬间「啪」地亮起。
-       故这里用 performance.now() 复核：只要真实时间还没走完，就继续飞；
-       真到点了再补一帧精确终值（t=1），保证 chrome 与几何同时到位。 */
-    if(raw < 1){
-      const realRaw = (performance.now() - t0) / dur;
-      if(realRaw < 1){ focusDollyRaf = requestAnimationFrame(step); return; }
-      // 真实时间已走完但本帧 raw 未到 1：同帧补写精确终值，避免 opacity 差一截
-      const fin = {};
-      Object.keys(to).forEach(k=>{ if(k !== 'aux' && k !== 'gaps') fin[k] = to[k]; });
-      fin.aux = to.aux.map(a=>({id:a.id, h:a.h, o:a.o, mt:a.mt, mb:a.mb}));
-      fin.gaps = Object.assign({}, to.gaps);
-      focusDollyApply(fin);
-      focusDollyNow = fin;
-      applyChrome(1);
-      try{ liveCurveDraw(performance.now()); }catch(e){}
-    }
+  };
+  const settle = () => {
     // 落定：交还 CSS 静态布局，清掉所有逐帧内联值（同一帧内完成，无闪跳）
-    if(gen !== focusDollyGen) return;   // 双保险：落定前再验代号
-    focusDollyRaf = 0;
     focusDollyNow = null;
     focusDollyClear();
     focusRootLevel(level);
@@ -2445,7 +2413,17 @@ function focusDolly(level, duration){
     try{ liveCurveDraw(performance.now()); }catch(e){}
     focusPrewarm();   // 落定后补齐其余档位缓存（飞行中被跳过的那些）
   };
-  focusDollyRaf = requestAnimationFrame(step);
+  const E = window.StudioMotionEngine;
+  if(!E || !E.dolly){ settle(); return; }   // 理论上不会发生：motion.js 先于本文件加载
+  E.dolly({
+    duration: durMs,
+    ease: FOCUS_EASE,
+    // 起镜同帧钉住起点：目标类已切换（1→0 移除 focus-half 会让键盘变可见），
+    // 必须同帧把卡片几何与 chrome 写回起点值，否则第一帧闪目标布局。
+    onStart: () => { focusDollyNow = from; focusDollyApply(from); applyChrome(0); },
+    onFrame: frame,
+    onSettle: settle
+  });
 }
 /* 根类切换：只在「直切」与「镜头落定」两处调用，飞行途中不得提前切
    （提前切会让 CSS 静态布局与逐帧内联值打架，落定必跳变）。 */
