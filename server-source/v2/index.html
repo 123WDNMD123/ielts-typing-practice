@@ -94,7 +94,14 @@
     apply:function(hex,dark){
       var st=document.documentElement.style;
       if(!dark){ DARK_KEYS.forEach(function(k){ st.removeProperty(k); }); }
-      if(!hex || hex.toLowerCase()===this.defaultHex){ KEYS.forEach(function(k){ st.removeProperty(k); }); return; }
+      /* 默认色 = 回到 CSS 静态值：深浅两套派生变量都要清。
+         只清 KEYS 会让深色下的 --bg/--surface/--border 停在上一套自定义色的
+         派生值上 —— 表现为「主色变绿、底色还是蓝的」。 */
+      if(!hex || hex.toLowerCase()===this.defaultHex){
+        KEYS.forEach(function(k){ st.removeProperty(k); });
+        DARK_KEYS.forEach(function(k){ st.removeProperty(k); });
+        return;
+      }
       var v=varsFor(hex,dark);
       KEYS.forEach(function(k){ st.setProperty(k,v[k]); });
       if(dark){ DARK_KEYS.forEach(function(k){ st.setProperty(k,v[k]); }); }
@@ -104,21 +111,35 @@
   try{ saved=localStorage.getItem('typingAccent'); }catch(e){}
   window.StudioAccent.apply(saved && /^#[0-9a-fA-F]{6}$/.test(saved) ? saved.toLowerCase() : null, theme==='dark');
 
-  /* 动效档位引擎：full 完整 / lite 精简 / off 关闭；系统减弱动效强制 off，首屏即生效。 */
+  /* 动效档位引擎：full 完整 / lite 精简 / off 关闭。
+     系统「减弱动效」是实时约束，不只是首屏一次判定：
+       · stored 记住用户选择（可能 full/lite），生效值在 reduced 时强制 off；
+       · 监听 change，系统开关切换后立即同步 data-motion（CSS 与 JS 同时生效）。
+     注意 get() 返回生效值 —— 所有动画入口读的都应是它。 */
   var motion=null;
   try{ motion=localStorage.getItem('typingMotion'); }catch(e){}
   if(motion!=='full' && motion!=='lite' && motion!=='off'){ motion='full'; }
-  if(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches){ motion='off'; }
-  document.documentElement.setAttribute('data-motion', motion);
+  var motionMedia = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  function motionApply(){
+    var effective = (motionMedia && motionMedia.matches) ? 'off' : motion;
+    document.documentElement.setAttribute('data-motion', effective);
+  }
   window.StudioMotion={
     get:function(){ return document.documentElement.getAttribute('data-motion') || 'full'; },
     set:function(mode){
       if(mode!=='full' && mode!=='lite' && mode!=='off') return;
-      document.documentElement.setAttribute('data-motion', mode);
+      motion=mode;
       try{ localStorage.setItem('typingMotion', mode); }catch(e){}
+      motionApply();
     },
-    reduced:function(){ return window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+    reduced:function(){ return !!(motionMedia && motionMedia.matches); },
+    stored:function(){ return motion; }
   };
+  if(motionMedia){
+    try{ motionMedia.addEventListener('change', motionApply); }
+    catch(e){ if(motionMedia.addListener) motionMedia.addListener(motionApply); }
+  }
+  motionApply();
 })();
 </script>
 </head>
@@ -485,7 +506,7 @@
       <div class="kb-mode-row">
         <button class="btn ghost kb-mode on" id="kbModeFinger" onclick="kbSetMode('finger')" aria-pressed="true">指法配色</button>
         <button class="btn ghost kb-mode" id="kbModeHeat" onclick="kbSetMode('heat')" aria-pressed="false">错键热力图</button>
-        <button class="btn ghost kb-mode-link" onclick="switchTab('daily');dailyView('keys')">错键分析 →</button>
+        <button class="btn ghost kb-mode-link" onclick="if(switchTab('daily')) dailyView('keys')">错键分析 →</button>
       </div>
       <div id="kbBody"></div>
       <div id="fingerHint">开始输入后，这里会提示应该使用哪根手指</div>

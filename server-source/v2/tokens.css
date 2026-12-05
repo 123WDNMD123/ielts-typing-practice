@@ -68,7 +68,9 @@
   --motion-base-tap:90ms;      /* 按压反馈，比 micro 更短，手感才锐利 */
 
   /* ③ 错峰
-     step：列表逐项延迟基数（app.js 的 playIn 读它做错峰）。
+     step：列表逐项延迟基数。JS 侧通过 StudioMotionEngine.stagger() 取「档位折算后」
+     的值（lite 减半 / off 为 0），与 CSS 的 --stagger-step 同口径；
+     不要直接读 --motion-base-stagger — 那是原值，lite 下会与 CSS 分叉。
      ratio：同一容器内 2~3 层元素的分层浮现比例，0 / 0.18D / 0.34D。 */
   --motion-base-stagger:28ms;
   --stagger-ratio-mid:0.18;
@@ -116,7 +118,10 @@ html[data-motion="off"]{
   --stagger-step:0ms;
 }
 @media (prefers-reduced-motion:reduce){
-  :root{
+  /* 用 html[data-motion]（0,1,1）而不是 :root（0,1,0）：后者会被
+     html[data-motion="lite"]（0,1,1）的减半值压过，系统减弱动效+lite 时归零失效。
+     同特异性由「后写覆盖」保证这里的 0ms 赢。 */
+  html[data-motion]{
     --dur-micro:0ms;
     --dur-base:0ms;
     --dur-macro:0ms;

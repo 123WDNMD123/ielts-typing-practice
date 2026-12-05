@@ -29,6 +29,7 @@ function switchTab(t){
     return false;
   }
   if((t==='class' || t==='admin') && currentUser.role !== 'teacher') return false;
+  const prevTab = currentTab;
   if(t!==currentTab && hasActiveTestSession()){
     if(S.startedAt && !confirm('离开会结束本次练习，未完成的成绩不会保存。确定离开吗？')) return false;
     resetSession(true);
@@ -56,7 +57,14 @@ function switchTab(t){
   if(t==='history') renderHistory();
   if(t==='class') renderClass();
   if(t==='admin') loadAdmin();
-  animatePage(t);
+  /* 只在真的换页时播放转场：点当前 Tab 时 lastAnimatedTab===t，out 为 null，
+     但引擎仍会按「新页入场」把打字区/当前页整块淡出再淡入 —— 看起来像闪一下。
+     同 Tab 点击只做数据刷新（上面的 dailyView/render* 已执行）。 */
+  if(t!==prevTab) animatePage(t);
+  /* 词卡自动推进的定时器只在 daily 页有意义：切走时暂停，回来重新计时，
+     否则后台 3.5s 后静默换词甚至弹出结算。 */
+  if(t!=='daily'){ clearTimeout(cardTimer); cardTimer = 0; }
+  else if(typeof scheduleCardTimer === 'function') scheduleCardTimer();
   closeSidebar();
   return true;
 }
@@ -134,7 +142,7 @@ function pageContentIn(t, inn, E){
     // 第二组选择器整体延后半个错峰单位，形成「区块先、控件后」的两拍感
     const base = si * 60;
     els.forEach((el, i) => {
-      E.enter(el, { dy: 0, duration: 'base', delay: base + Math.min(i * (E.STAGGER.step || 28), 160) });
+      E.enter(el, { dy: 0, duration: 'base', delay: base + Math.min(i * (E.stagger ? E.stagger() : E.STAGGER.step), 160) });
     });
   });
 }
@@ -780,7 +788,6 @@ function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g, c=>ESC_MAP[c]);
    注意：本函数只负责「入场」。退场不在引擎里做 —— 列表项都是
    被 innerHTML 整体替换的，退场没有可停留的实体，强行做只会看到残影。 */
 
-let playInObserver = null;
 function playIn(container, selector, opts){
   const E = window.StudioMotionEngine;
   if(!E || !container) return;
@@ -795,7 +802,7 @@ function playIn(container, selector, opts){
   }
 
   const cfg = Object.assign({ dy: 8, duration:'base' }, opts || {});
-  const step = E.STAGGER.step || 28;   // 与 CSS --stagger-step 同源（lite 档由引擎减半）
+  const step = E.stagger ? E.stagger() : (E.STAGGER.step || 28);   // 随档位折算：lite 减半 / off 为 0
   const cap = step * 8;   // 第 8 项后不再累加：60 条语料否则会拖出 1.7 秒尾巴
   const play = (el, i) => E.enter(el, Object.assign({}, cfg, {
     delay: Math.min(i * step, cap) + (cfg.delay || 0)
@@ -804,14 +811,17 @@ function playIn(container, selector, opts){
   // 容器不可见（display:none 或祖先 hidden）：此时播等于白播。
   // 用一个「等可见」的轻量递归 —— 每帧只做一次 getClientRects 判定，
   // 一旦可见就立刻播并停止，不留常驻定时器。
+  // 句柄挂在容器上：同一容器重复渲染时取消上一轮轮询，避免每轮叠一条 rAF 链。
   if(!container.getClientRects().length){
+    if(container.__playInWaitRaf) cancelAnimationFrame(container.__playInWaitRaf);
     let tries = 0;
     const wait = () => {
+      container.__playInWaitRaf = 0;
       if(tries++ > 90) return;                        // 最多等约 1.5s，超时放弃（用户已离开该页）
       if(container.getClientRects().length) { items.forEach(play); return; }
-      requestAnimationFrame(wait);
+      container.__playInWaitRaf = requestAnimationFrame(wait);
     };
-    requestAnimationFrame(wait);
+    container.__playInWaitRaf = requestAnimationFrame(wait);
     return;
   }
 
@@ -831,19 +841,22 @@ function playIn(container, selector, opts){
   });
   if(!deferred.length) return;
 
-  if(!playInObserver){
-    playInObserver = new IntersectionObserver((entries) => {
-      entries.forEach(en => {
-        if(!en.isIntersecting) return;
-        playInObserver.unobserve(en.target);
-        const job = en.target.__playInJob;
-        if(job){ delete en.target.__playInJob; job(); }
-      });
-    }, { rootMargin: '0px 0px -5% 0px', threshold: 0.01 });
-  }
+  /* 每次渲染建独立 observer：全局单例一旦把节点 observe 进去，节点被 innerHTML
+     替换后仍被观察表持有（DOM 泄漏，按访问次数累积）。独立 observer 在全部触发后
+     disconnect，其余交给 GC；同一次渲染内的错峰逻辑与原先完全一致。 */
+  let left = deferred.length;
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach(en => {
+      if(!en.isIntersecting) return;
+      obs.unobserve(en.target);
+      const job = en.target.__playInJob;
+      if(job){ delete en.target.__playInJob; job(); }
+      if(--left <= 0) obs.disconnect();
+    });
+  }, { rootMargin: '0px 0px -5% 0px', threshold: 0.01 });
   deferred.forEach(([el, i]) => {
     el.__playInJob = () => play(el, i);
-    playInObserver.observe(el);
+    obs.observe(el);
   });
 }
 
@@ -890,6 +903,7 @@ async function finish(reason){
   showRecordBadge('mdRecord', checkPersonalBest(wpm));
   tip.classList.add('hidden');
   modal.classList.remove('hidden');
+  modalClosing = false;   // 上一轮 closeModal 若被中断，标记会残留；开新弹窗即重置
   // v2.1：结算弹窗入场走引擎（与设置/分享同节奏），CSS popIn 已移除
   if(window.StudioMotionEngine) StudioMotionEngine.modalIn(modal.querySelector('.box'));
   if(wpm && rec.chars){
@@ -901,7 +915,10 @@ async function finish(reason){
   const saved = await saveDailyRecord(rec);
   if(resultId===resultSequence) tip.classList.toggle('hidden', saved);
 }
+let modalClosing = false;
 function closeModal(){
+  if(modalClosing) return;   // 双击「再来一次 / 关闭」不得连续 resetSession + beginSession
+  modalClosing = true;
   resultSequence++;
   const modal = document.getElementById('modal');
   const E = window.StudioMotionEngine;
@@ -917,8 +934,9 @@ function closeModal(){
   if(E && !E.isOff() && box && !modal.classList.contains('hidden')){
     /* 代际守卫：onDone 只在退场自然结束时被调（被 modalKill/新 modalIn 中断则不调），
        故回调里直接加 hidden 即可，无需再验状态 —— 重练路径不会走到这里。 */
-    E.modalOut(box, { onDone: () => modal.classList.add('hidden') });
+    E.modalOut(box, { onDone: () => { modalClosing = false; modal.classList.add('hidden'); } });
   }else{
+    modalClosing = false;
     modal.classList.add('hidden');
   }
 }
@@ -2286,6 +2304,18 @@ function focusDollyClear(){
   }));
   requestAnimationFrame(()=>{ chrome.forEach(el=>{ el.style.removeProperty('transition'); if(styleIsEmpty(el)) el.removeAttribute('style'); }); });
 }
+/* resize 打断在途镜头：from/to 是起镜时算好的坐标，视口一变终点就过期，
+   继续飞会在落定交还 CSS 时突跳。直接收束到目标档位静态布局（旧镜头取消）。 */
+function focusDollyResizeSnap(){
+  if(!focusDollyNow) return;
+  if(window.StudioMotionEngine) StudioMotionEngine.cancelDolly();
+  const level = focusLevel;
+  focusDollyNow = null;
+  focusDollyClear();
+  focusRootLevel(level);
+  if(level > 0) syncFocusCapsule();
+  try{ liveCurveDraw(performance.now()); }catch(e){}
+}
 /* 一次连续镜头：from（当前视觉）→ to（目标静态布局），单一时钟单一缓动。
    v2.4：level 在此再钳一次（防御 focusSet 之外的直接调用）。 */
 function focusDolly(level, duration){
@@ -2863,10 +2893,14 @@ function openSettings(which){
   settingsSection(which || settingsPane);
   const modal = document.getElementById('settingsModal');
   const wasHidden = modal.classList.contains('hidden');
+  /* 关闭动画期间面板还没 hidden：旧实现只看 wasHidden，于是重开时不调 sheetIn
+     （不推进 sheet 代际），在途 sheetOut 的 onDone 仍会在 300ms 后把面板藏掉。
+     把「正在关闭」也视为需要重新入场。 */
+  const wasClosing = settingsClosing;
   settingsClosing = false;
   modal.classList.remove('hidden');
   const E = window.StudioMotionEngine;
-  if(E && wasHidden){
+  if(E && (wasHidden || wasClosing)){
     const panel = modal.querySelector('.appearance-panel');
     const anchor = document.getElementById('settingsEntry');
     E.sheetIn(panel, anchor);
@@ -3256,6 +3290,15 @@ let dailyMistakes = new Map();
 let dailyMistakeMarked = new Set();
 let cardTimer = null;
 const WORD_CARD_MS = 3500;
+/* 词卡自动推进计时：只在卡片真实可见时计时。
+   切走 Tab 时 switchTab 会清掉；回来再调一次重新给满 3.5s，避免后台换词。 */
+function scheduleCardTimer(){
+  clearTimeout(cardTimer);
+  cardTimer = 0;
+  const card = document.getElementById('wordCard');
+  if(!card || card.classList.contains('hidden')) return;
+  cardTimer = setTimeout(continueAfterCard, WORD_CARD_MS);
+}
 /* 每日练习三视图：Tab 与面板成对，恰有一个 active / 恰有一个不隐藏。
    非法值一律回落 practice（与 v1.8 一致）。 */
 const DAILY_VIEWS = [
@@ -3511,8 +3554,7 @@ function showWordCard(item){
   }
   updateWcFav();
   speakText(item.w);
-  clearTimeout(cardTimer);
-  cardTimer = setTimeout(continueAfterCard, WORD_CARD_MS);
+  scheduleCardTimer();
 }
 /* 收藏按钮态：词卡与输入区两处同逻辑，只差元素 id。
    文案与 on 类必须同拍，否则出现「已收藏」但无高亮的错配。 */
@@ -4264,6 +4306,7 @@ function exportRecords(){ window.location.href = '/api/admin/export'; }
 let chartResizeFrame = 0;
 window.addEventListener('resize', ()=>{
   focusMeasureCacheInvalidate();   // 视口变化 → 目标布局量测缓存失效
+  focusDollyResizeSnap();          // 飞行中 resize 直接收束，避免用旧终值落定
   if(chartResizeFrame || document.getElementById('page-history').classList.contains('hidden')) return;
   chartResizeFrame = requestAnimationFrame(()=>{
     chartResizeFrame = 0;

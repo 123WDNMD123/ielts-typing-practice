@@ -58,6 +58,7 @@ SECURITY_HEADERS = (
 # 关键在于禁止外域脚本/数据外发，堵住 XSS 的载荷投递通道。
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline';"
        " style-src 'self' 'unsafe-inline'; img-src 'self' data:;"
+       " font-src 'self' data:;"
        " connect-src 'self'; form-action 'self'; frame-ancestors 'none';"
        " base-uri 'self'")
 
@@ -361,6 +362,7 @@ def register_student(body, ip=None):
                     "UPDATE records SET user_id=? WHERE student=? AND user_id IS NULL",
                     (user_id, display_name)).rowcount
     except sqlite3.IntegrityError:
+        note_rate_fail(key)
         raise ApiError("账号已被使用", 409)
     clear_rate(key)
     with db() as c:
@@ -491,6 +493,7 @@ def admin_create_student(user, body):
                     "UPDATE records SET user_id=? WHERE student=? AND user_id IS NULL",
                     (user_id, display_name)).rowcount
     except sqlite3.IntegrityError:
+        note_rate_fail(key)
         raise ApiError("账号已被使用", 409)
     return {"ok": True, "id": user_id, "linked_records": linked}
 
@@ -527,6 +530,19 @@ def admin_set_disabled(user, student_id, body):
     return {"ok": True}
 
 
+def csv_safe(value):
+    """CSV 单元格防公式注入：= + - @ 与制表/回车开头的文本加前导单引号。
+
+    这些值都来自用户可控字段（学生姓名/素材标题）。Excel 打开 CSV 时会把
+    =HYPERLINK(...) 当公式执行，属于可外发数据的注入面。
+    """
+    if not isinstance(value, str):
+        return value
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def admin_export_records(user):
     admin_only(user)
     with db() as c:
@@ -544,8 +560,8 @@ def admin_export_records(user):
             dt = datetime.datetime.fromtimestamp(ts / 1000 if ts > 1e12 else ts).strftime("%Y-%m-%d %H:%M:%S")
         except (TypeError, ValueError, OSError):
             dt = str(r["t"])
-        writer.writerow([r["student"], r["label"], r["material"], r["wpm"], r["acc"],
-                         r["chars"], r["errs"], r["secs"], dt])
+        writer.writerow([csv_safe(r["student"]), csv_safe(r["label"]), csv_safe(r["material"]),
+                         r["wpm"], r["acc"], r["chars"], r["errs"], r["secs"], dt])
     return buf.getvalue()
 
 
@@ -1000,6 +1016,20 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "path", "").startswith("/api/"):
             print("[%s] %s" % (self.address_string(), fmt % args))
 
+    def end_headers(self):
+        """所有响应（HTML/JSON/CSV/304/404）统一带安全头。
+
+        这些常量自 v2.0 就定义在文件头，但 send_json / send_file / send_csv
+        各自只写自己的头，从未调用过 —— 线上实测三条头一条都没有。
+        放在 end_headers 是唯一不会漏的注入点：任何分支只要结束响应就会经过这里。
+        """
+        if not getattr(self, "_security_headers_sent", False):
+            self._security_headers_sent = True
+            for name, value in SECURITY_HEADERS:
+                self.send_header(name, value)
+            self.send_header("Content-Security-Policy", CSP)
+        super().end_headers()
+
     def send_json(self, obj, code=200, cookie=None):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
@@ -1148,11 +1178,11 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed.path
         try:
             if path == "/api/auth/register":
-                user, token, linked = register_student(self.read_json())
+                user, token, linked = register_student(self.read_json(), self.client_address[0])
                 return self.send_json({"user": public_user(user), "linked_records": linked},
                                       cookie=session_cookie(token))
             if path == "/api/auth/login":
-                user, token = login_user(self.read_json())
+                user, token = login_user(self.read_json(), self.client_address[0])
                 return self.send_json({"user": public_user(user)}, cookie=session_cookie(token))
             if path == "/api/auth/profile":
                 return self.send_json(update_profile(self.require_user(), self.read_json()))

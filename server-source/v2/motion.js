@@ -118,6 +118,17 @@
   // 回撤比例：所有「关」的动作都比「开」短，开合才互逆
   var BACK = cssNum('--motion-back', FALLBACK.back);
 
+  /* 列表错峰基数：跟随档位折算。
+     曾经 JS 读 --motion-base-stagger(28) 且 enter 的 delay 不再过 dur()，
+     lite 档时长减半、间隔仍是 28ms —— 错峰反而更稀；而 CSS 端 --stagger-step
+     已减半，同一语义在两条通道里分叉（正是 D-008 要消灭的漂移）。
+     统一入口：调用方一律用 stagger() 取当前档位的间隔，off 档返回 0。 */
+  function staggerStep() {
+    if (isOff()) return 0;
+    if (isLite()) return Math.round(STAGGER.step * 0.5);
+    return STAGGER.step;
+  }
+
   /* 编排节拍：一次转场拆成几个先行/并行的子层时用的内部比例。
      这些不是档位令牌（不随 lite 变化），而是「同一支舞怎么分拍」的
      编舞常数。集中在此，免得散落成一堆认不出来的 0.45 / 0.62 / 0.88。 */
@@ -254,8 +265,12 @@
     var r1 = cfg.radius ? cfg.radius[1] : r0;
     var fly = makeFly(cfg.source, cfg.from, host, r0);
     var f = cfg.from, t = cfg.to;
+    var id = fly.dataset.flyId;
 
-    if (reveal) { reveal.style.opacity = '0'; }
+    /* reveal 是共享元素（词卡场景里 reveal === source）。中断后立刻发起第二次 flip 时，
+       第一条 flight 的 rejected 微任务会无条件清 reveal 内联值，把第二次刚写上的
+       opacity:0 抹掉 —— 飞行期真卡与克隆同屏（双影）。用 owner 标记归属。 */
+    if (reveal) { reveal.__flyOwner = id; reveal.style.opacity = '0'; }
 
     // 主几何：唯一参与变形的层
     var a1 = fly.animate([
@@ -282,18 +297,25 @@
       ], { duration: D * BEAT.flipReveal, delay: D * STAGGER.trail, easing: EASE_OUT, fill: 'forwards' });
     }
 
-    var id = fly.dataset.flyId;
     activeFlies.set(id, { fly: fly, anims: [a1, a2, a3].filter(Boolean) });
 
     var all = [a1, a2, a3].filter(Boolean).map(function (a) { return a.finished; });
     return Promise.all(all).then(function () {
       cleanupFly(id);
-      if (reveal) { reveal.style.opacity = ''; reveal.style.transform = ''; }
+      releaseReveal(reveal, id);
       if (cfg.onDone) cfg.onDone();
     }).catch(function () {
       cleanupFly(id);
-      if (reveal) { reveal.style.opacity = ''; reveal.style.transform = ''; }
+      releaseReveal(reveal, id);
     });
+  }
+
+  /** 只释放「本次 flight 自己的」reveal 内联值；被新 flight 接管时保持新 flight 的状态。 */
+  function releaseReveal(reveal, id) {
+    if (!reveal || reveal.__flyOwner !== id) return;
+    reveal.style.opacity = '';
+    reveal.style.transform = '';
+    try { delete reveal.__flyOwner; } catch (e) { reveal.__flyOwner = ''; }
   }
 
   function cleanupFly(id) {
@@ -352,21 +374,28 @@
     var t0 = 0;
     function step(now) {
       if (gen !== dollyState.gen) return;
-      if (!t0) t0 = now;            // 首帧锚定
-      var raw = Math.max(0, Math.min(1, (now - t0) / D));
-      var t = ease(raw);
-      if (cfg.onFrame) cfg.onFrame(t, now);
+      /* onFrame 抛错时 rAF 链会断，dollyState.raf 停在非 0 值 —— 下一次 dolly()
+         虽然会 cancel 旧句柄，但状态字段已脏。这里保证出错时把 raf 归零再上抛。 */
+      try {
+        if (!t0) t0 = now;            // 首帧锚定
+        var raw = Math.max(0, Math.min(1, (now - t0) / D));
+        var t = ease(raw);
+        if (cfg.onFrame) cfg.onFrame(t, now);
 
-      if (raw < 1) {
-        // 末帧复核：真实时间没走完就继续飞
-        var realRaw = (performance.now() - t0) / D;
-        if (realRaw < 1) { dollyState.raf = requestAnimationFrame(step); return; }
-        // 真实时间已到但本帧 raw 未到 1：同帧补精确终值
-        if (cfg.onFrame) cfg.onFrame(1, performance.now());
+        if (raw < 1) {
+          // 末帧复核：真实时间没走完就继续飞
+          var realRaw = (performance.now() - t0) / D;
+          if (realRaw < 1) { dollyState.raf = requestAnimationFrame(step); return; }
+          // 真实时间已到但本帧 raw 未到 1：同帧补精确终值
+          if (cfg.onFrame) cfg.onFrame(1, performance.now());
+        }
+        if (gen !== dollyState.gen) return;   // 落定前再验代号
+        dollyState.raf = 0;
+        if (cfg.onSettle) cfg.onSettle();
+      } catch (err) {
+        if (gen === dollyState.gen) dollyState.raf = 0;
+        throw err;
       }
-      if (gen !== dollyState.gen) return;   // 落定前再验代号
-      dollyState.raf = 0;
-      if (cfg.onSettle) cfg.onSettle();
     }
     dollyState.raf = requestAnimationFrame(step);
     return gen;
@@ -379,12 +408,18 @@
 
   /* ---------- ④ 通用入场（只走合成层） ---------- */
 
+  /* 同一元素连续 enter（列表重渲染、连点刷新）时，若不去重，第二条动画的
+     backwards fill 会立刻把元素压回 opacity:0 —— 观感是「闪一下」。 */
+  var enterAnims = new WeakMap();
+
   /** 元素入场：translate + opacity，绝不 scale 大尺寸常驻层 */
   function enter(el, opts) {
     opts = opts || {};
     var D = dur(opts.duration || 'base');
     if (!el) return Promise.resolve();
     if (!D) { el.style.opacity = ''; el.style.transform = ''; return Promise.resolve(); }
+    var prev = enterAnims.get(el);
+    if (prev) { try { prev.cancel(); } catch (e) {} }
     var dy = opts.dy == null ? 8 : opts.dy;
     var dx = opts.dx || 0;
     var a = el.animate([
@@ -395,7 +430,9 @@
        微任务里「先撤填充、再清内联」，靠元素自然值兜底才不闪；一旦祖先带
        opacity 或 CSS 另有 fill-mode，这一帧就会露出来。 */
     ], { duration: D, delay: opts.delay || 0, easing: EASE_OUT, fill: 'backwards' });
+    enterAnims.set(el, a);
     return a.finished.then(function () {
+      if (enterAnims.get(el) === a) enterAnims.delete(el);
       el.style.opacity = ''; el.style.transform = '';
     }).catch(function () {});
   }
@@ -430,7 +467,7 @@
     return st;
   }
 
-  function pageKill(scope) {
+  function pageKill(scope, keep) {
     var st = pageState(scope);
     st.gen++;
     st.anims.forEach(function (rec) {
@@ -447,7 +484,10 @@
       rec.el.style.zIndex = '';
       // 被中断的退场页必须立即隐藏 —— 它的「加 hidden」回调因代际过期不会再执行，
       // 不补这一刀会残留一个脱流的幽灵页（新页已可见，旧页还叠在上面）。
-      if (rec.role === 'out') rec.el.classList.add('hidden');
+      // keep：本次即将显示的新页。A→B→A 连切时上一轮的 out 正是新 inn，
+      // 无条件补 hidden 会把用户正在看的页藏掉（内容区全白）。
+      // pageMorph 的退场记录用 outEl / outEl-fly 前缀，与 pageCross 的 out 同属一类。
+      if (/^out/.test(rec.role || '') && rec.el !== keep) rec.el.classList.add('hidden');
       /* 飞行壳挂在 body 上（不挂在页面里），同样得摘：
          连切时上一轮的壳会跨在屏幕中间变成一张假卡片。 */
       if (rec.fly && rec.fly.parentNode) rec.fly.parentNode.removeChild(rec.fly);
@@ -556,10 +596,12 @@
     if (!inHero || !inBtn || !inBtn.getClientRects().length) return false;
 
     var scope = opts.scope || inn.parentNode;
-    pageKill(scope);
+    pageKill(scope, inn);
     var st = pageState(scope);
     var gen = st.gen;
     var anims = [];
+    // 上一轮在途退场可能把 inn 记成 out 并补过 hidden；这里显式确保新页在场。
+    inn.classList.remove('hidden');
 
     var inRect = inHero.getBoundingClientRect();
     var inBtnRect = inBtn.getBoundingClientRect();
@@ -713,7 +755,8 @@
     opts = opts || {};
     if (!inn) return Promise.resolve();
     var scope = opts.scope || inn.parentNode;
-    pageKill(scope);
+    pageKill(scope, inn);
+    inn.classList.remove('hidden');   // 上一轮可能把同一元素记成 out 并补过 hidden
     var st = pageState(scope);
     var gen = st.gen;
     var D = dur(opts.duration || 'base');
@@ -725,8 +768,12 @@
     var anims = [];
 
     // 旧页：脱流叠在原位反向淡出。宽度锁到父容器内容宽，避免脱流后 shrink。
-    // 顺序契约：先量 offsetLeft/Top（流内真实位置），再挂 absolute。
-    if (out && out !== inn && !out.classList.contains('hidden')) {
+    // 顺序契约：先摘 hidden 并量 offsetLeft/Top（流内真实位置），再挂 absolute。
+    // v2.5：调用方（switchTab）会先 toggle hidden 再把 out 传进来，pageMorph 一直
+    // 自己摘 hidden，pageCross 却用 `!hidden` 判在场 —— 于是移动端 Tab 级交叉转场
+    // 从来只有新页淡入、旧页瞬没。这里与 pageMorph 对齐：调用方给了 out 就演退场。
+    if (out && out !== inn) {
+      out.classList.remove('hidden');
       var parent = out.parentNode;
       var ox = out.offsetLeft, oy = out.offsetTop;
       out.style.position = 'absolute';
@@ -776,10 +823,10 @@
 
   /* 每个面板独立代际与在途记录：设置页与分享卡可先后/交错开合，
      共享单例会让「关分享」误杀「开设置」的在途动画。 */
-  var sheetStates = new WeakMap();   // panel -> {gen, anim, anchorRect, fly, flyAnims}
+  var sheetStates = new WeakMap();   // panel -> {gen, anim, anchorEl, anchorRect, fly, flyAnims}
   function sheetState(panel) {
     var st = sheetStates.get(panel);
-    if (!st) { st = { gen: 0, anim: null, anchorRect: null, fly: null, flyAnims: null }; sheetStates.set(panel, st); }
+    if (!st) { st = { gen: 0, anim: null, anchorEl: null, anchorRect: null, fly: null, flyAnims: null }; sheetStates.set(panel, st); }
     return st;
   }
 
@@ -814,7 +861,9 @@
   function sheetIsDrawer(panel) {
     var r = panel.getBoundingClientRect();
     var pr = panel.parentNode.getBoundingClientRect();
-    return r.width >= pr.width - 2 && Math.abs(r.bottom - pr.bottom) < 4;
+    // 面板高于视口时（内容超出、父级 overflow:auto），bottom 会越过父级底边，
+    // |r.bottom-pr.bottom|<4 恒假 → 误判成 fly，壳会飞向侧栏入口而不是贴底滑出。
+    return r.width >= pr.width - 2 && r.bottom >= pr.bottom - 4;
   }
 
   /* ---------- 面板开合的分工：飞行层管几何，本体管显影 ----------
@@ -971,6 +1020,7 @@
     var D = dur(opts.duration || 'base');
     var anchorRect = anchor && anchor.getClientRects().length ? anchor.getBoundingClientRect() : null;
     st.anchorRect = anchorRect;
+    st.anchorEl = anchor || null;   // 开合之间可能 resize / 侧栏开合，关闭时重新量
     if (!D) { panel.style.opacity = ''; panel.style.transform = ''; return Promise.resolve(); }
 
     var plan = sheetPlan(panel, anchorRect, true);
@@ -1055,7 +1105,11 @@
     var gen = st.gen;
     var D = dur(opts.duration || 'base');
     if (!D) { if (opts.onDone) opts.onDone(); return Promise.resolve(); }
-    var plan = sheetPlan(panel, st.anchorRect, false);
+    /* 锚点用「当前矩形的入口」而不是开面板时的快照：
+       开合期间跨断点 resize、滚动或侧栏开合都会让入口移位，用快照会飞向旧坐标。 */
+    var anchorRect = (st.anchorEl && st.anchorEl.getClientRects().length)
+      ? st.anchorEl.getBoundingClientRect() : st.anchorRect;
+    var plan = sheetPlan(panel, anchorRect, false);
     var OUT = D * BACK;
 
     /* 内容先退：比几何快得多，文字不会跟着被压扁。
@@ -1084,9 +1138,9 @@
       var flyGeo = fly.animate([
         { left: pr.left + 'px', top: pr.top + 'px',
           width: pr.width + 'px', height: pr.height + 'px', borderRadius: shell.radius },
-        { left: st.anchorRect.left + 'px', top: st.anchorRect.top + 'px',
-          width: st.anchorRect.width + 'px', height: st.anchorRect.height + 'px',
-          borderRadius: Math.min(8, st.anchorRect.height / 2) + 'px' }
+        { left: anchorRect.left + 'px', top: anchorRect.top + 'px',
+          width: anchorRect.width + 'px', height: anchorRect.height + 'px',
+          borderRadius: Math.min(8, anchorRect.height / 2) + 'px' }
       ], { duration: OUT, easing: EASE, fill: 'forwards' });
       /* 壳入场：开头一小段就显形，接住正在化掉的本体。
          同样用绝对时间，避免缓动把「立刻出现」推到别处。 */
@@ -1142,6 +1196,7 @@
     return st;
   }
   function modalKill(panel) {
+    if (!panel) return;   // 无参调用是合法清理入口（与 sheetKill() 对齐），不得抛错
     var st = modalState(panel);
     st.gen++;
     if (st.anim) {
@@ -1200,7 +1255,7 @@
     EASE: EASE, EASE_OUT: EASE_OUT, EASE_INOUT: EASE_INOUT,
     DUR: DUR, STAGGER: STAGGER, BEAT: BEAT, BACK: BACK,
     ease: easeFn, easeOut: easeOutFn, bezier: bezier,
-    mode: motionMode, isOff: isOff, isLite: isLite, dur: dur,
+    mode: motionMode, isOff: isOff, isLite: isLite, dur: dur, stagger: staggerStep,
     // 通道
     flip: flip, cancelFlies: cancelFlies, dolly: dolly, cancelDolly: cancelDolly,
     // v2.1 页面级转场
