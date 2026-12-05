@@ -213,6 +213,7 @@
     var fly = document.createElement('div');
     fly.className = 'motion-fly';
     fly.dataset.flyId = String(++flySeq);
+    fly.setAttribute('aria-hidden', 'true');
     fly.style.position = 'absolute';
     fly.style.left = rect.x + 'px';
     fly.style.top = rect.y + 'px';
@@ -228,6 +229,9 @@
     inner.removeAttribute('id');
     inner.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
     inner.querySelectorAll('script').forEach(function (n) { n.remove(); });
+    // 克隆层是位图替身，不该被读屏/键盘聚焦（否则 Tab 会停进飞行壳里）
+    inner.setAttribute('inert', '');
+    inner.setAttribute('aria-hidden', 'true');
     inner.style.margin = '0';
     inner.style.width = '100%';
     inner.style.height = '100%';
@@ -535,6 +539,11 @@
       'width:' + rect.width + 'px;height:' + rect.height + 'px;';
     if (hero) {
       var inner = hero.cloneNode(true);
+      // 去 id：否则转场期间 #dailyTitle 之类会在文档里出现两份，getElementById 可能命中壳
+      inner.removeAttribute('id');
+      inner.querySelectorAll('[id]').forEach(function (n) { n.removeAttribute('id'); });
+      inner.setAttribute('inert', '');
+      inner.setAttribute('aria-hidden', 'true');
       /* 克隆层内部按源尺寸缩放到当前壳宽，保证「内容跟着壳一起长」而不是被裁切。
          用 transform:scale 而非改字号：文字、间距、图标一次等比缩，代码量最小。 */
       inner.style.cssText = 'width:' + hero.offsetWidth + 'px;' +

@@ -879,9 +879,25 @@ function buildResultRecord(s, now){
            chars: s.correct, errs: s.errors, secs };
 }
 
+function dismissOverlaysForResult(){
+  /* 设置面板（z 105）与分享卡（106）都高于结算弹窗（100）。练习中打开设置、
+     倒计时归零时，结算会在遮罩后面静默播放 —— 用户只看到设置页「卡住」。
+     结算是终态，先按各自通道强制收起浮层，再显示结果。 */
+  const E = window.StudioMotionEngine;
+  const settings = document.getElementById('settingsModal');
+  if(settings && !settings.classList.contains('hidden')) settingsForceHide();
+  const share = document.getElementById('shareModal');
+  if(share && !share.classList.contains('hidden')){
+    const panel = share.querySelector('.appearance-panel');
+    if(E && panel) E.sheetKill(panel);
+    share.classList.add('hidden');
+    shareClosing = false;
+  }
+}
 async function finish(reason){
   if(S.finished) return;
   S.finished = true;
+  dismissOverlaysForResult();
   clearInterval(S.timer);
   liveCurveStop();
   focusExitAll();
@@ -1557,6 +1573,9 @@ function setThemeMode(mode){
 /* ---------- 动效档位与主题过渡 ---------- */
 function setMotionMode(mode){
   if(!window.StudioMotion) return;
+  // 飞行中切档：镜头用的是起镜时算好的时长，新档位不会接管在途时钟；
+  // 直接收束到当前档位静态布局，避免「切了档还在飞旧时长」的半拍。
+  if(focusDollyNow) focusDollyResizeSnap();
   StudioMotion.set(mode);
   pushPref('motion', mode);
   syncMotionUI();
@@ -3936,11 +3955,12 @@ function notebookRemove(w){
   pushFavChange(w, false);
   renderNotebook();
 }
-function notebookClear(){
+async function notebookClear(){
   if(!getDailyFavs().length) return;
   if(confirm('确定清空生词本吗？此操作不可恢复。')){
     setDailyFavs([]);
-    clearServerFavs();
+    await clearServerFavs();
+    await srsLoad();     // 重新拉调度：否则本地 srsState.dueCount 仍停在旧值
     renderNotebook();
   }
 }
@@ -4027,10 +4047,12 @@ function srsUpdateGradeHints(){
   const set = (id, q) => { const el = document.getElementById(id); if(el) el.textContent = srsFmtInterval(srsPreview(rec, q)); };
   set('srsHardHint', 'hard'); set('srsGoodHint', 'good'); set('srsEasyHint', 'easy');
 }
+let srsBusy = false;
 async function srsGrade(quality){
-  if(R.done || !srsMode) return;
+  if(R.done || !srsMode || srsBusy) return;
+  srsBusy = true;
   const word = R.list[R.idx];
-  if(!word) return;
+  if(!word){ srsBusy = false; return; }
   try{
     const r = await fetch('/api/srs/review', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ word, quality }) });
     if(!r.ok) throw new Error('status ' + r.status);
@@ -4042,6 +4064,7 @@ async function srsGrade(quality){
     srsState.dueCount = srsState.due.length;
   }catch(e){ /* 提交失败不阻断复习流程，下次进入会重新拉取 */ }
   if(quality === 'again') R.unknown++; else R.known++;
+  srsBusy = false;
   reviewNext();
 }
 

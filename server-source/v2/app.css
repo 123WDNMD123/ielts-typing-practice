@@ -256,7 +256,8 @@ html[data-motion="full"] .studio-hero .key-art b:nth-child(5){animation-delay:ca
 html[data-motion="full"] .studio-hero .key-art b::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,#ffffff66 50%,transparent 65%);transform:translateX(-130%);animation:keySheen var(--cycle-float-sheen) var(--ease-inout) infinite}
 @keyframes keyFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-5px)}}
 @keyframes keySheen{0%,55%{transform:translateX(-130%)}85%,100%{transform:translateX(130%)}}
-html.theme-xfade body,html.theme-xfade .sidebar,html.theme-xfade .card,html.theme-xfade .studio-hero,html.theme-xfade .page-heading,html.theme-xfade .btn,html.theme-xfade .appearance-panel,html.theme-xfade .account-panel,html.theme-xfade #typeArea,html.theme-xfade .daily-word-box{transition:background-color var(--dur-base) var(--ease),color var(--dur-base) var(--ease),border-color var(--dur-base) var(--ease)}
+html.theme-xfade body,html.theme-xfade .sidebar,html.theme-xfade .card,html.theme-xfade .studio-hero,html.theme-xfade .page-heading,html.theme-xfade .btn,html.theme-xfade .appearance-panel,html.theme-xfade .account-panel,html.theme-xfade #typeArea,html.theme-xfade .daily-word-box,
+html.theme-xfade .brand-mark,html.theme-xfade .panel-chip,html.theme-xfade .key-art b,html.theme-xfade .stat-cards .cell,html.theme-xfade .ds-cell,html.theme-xfade .settings-tabs,html.theme-xfade .motion-switch,html.theme-xfade .mode-switch,html.theme-xfade .nb-filter,html.theme-xfade .srs-bar,html.theme-xfade .daily-stats .cell,html.theme-xfade #liveStats>div{transition:background-color var(--dur-base) var(--ease),color var(--dur-base) var(--ease),border-color var(--dur-base) var(--ease)}
 /* 完成庆祝：成绩格 stagger（仅 full）；粒子 Canvas 由 JS 按档位驱动。
    v2.2：原延迟序列是 --dur-tap/--dur-tap/--dur-micro/--dur-micro/--dur-base
    （90/90/180/180/320ms），与引擎 STAGGER 的三档分层（0/0.18D/0.34D）无关，
