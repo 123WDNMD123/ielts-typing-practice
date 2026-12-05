@@ -8,10 +8,10 @@
 ## 0. TL;DR
 
 - **是什么**：雅思打字练习 Web 应用，生产 http://47.120.61.237:8000/（阿里云 ECS，无 HTTPS）
-- **当前**：**v2.4.1 已上线**（纯补丁，可见行为零变化）。无在途任务。A1 已复验通过（见变更记录）
-- **第一件事**：A2 —— 问用户下一个需求方向（第 7 节），**不要自行挑方向开工**
+- **当前**：**v2.5 已上线**（动效打磨＋缺陷修复，不新增功能）。无在途任务。A1/A2/A3 已完成（见变更记录）
+- **第一件事**：等用户定 v2.6 方向（第 6/7 节）；**不要自行挑方向开工**
 - **绝不能碰**：生产 `data.db`；真实用户数据（`records` 3 / `favorites` 3 / `prefs` 23）；性能红线（第 4 节）
-- **验证**：`python3 server-source/v2/build-release.py` + `accept.js` 期望 38 PASS / 0 FAIL
+- **验证**：v2.5 起以 `gates`（18 项无头门禁）为准：`build-release.py` → 独立 QA 实例跑四组 gate 全 PASS；README 门禁 9/9
 - **技术栈**：Python 3.11 标准库 + 原生 JS，**后端零第三方依赖、前端零构建**
 
 ---
@@ -48,6 +48,7 @@
 | 剥离安全 / README | `verify-strip.js` 6/6（303 函数全等）· `check-readme.py` 8/8 |
 | 线上哈希 / 探针清理 | 三文件逐字节一致；id 43/44/45 已删且 records/favorites/prefs 零变化 |
 | v2.4.1 引擎清理 | `accept` 38/38 · `diag-focus2` 17/17（逐值等价）· `diag-chain` 9/9 · `diag-pagemorph` 6/6 · `verify-strip` 6/6 · 线上 `live.js` 33/33 |
+| v2.5 动效打磨 | 无头 Chromium 四组门禁 **18/18**：转场 8（桌面 morph / 快速 A→B→A / 移动端交叉 / 焦点右缘 0px 底缘 0.02px / 胶囊 / 重开 / 同 Tab / 减弱动效）· 浮层与数据 4 · 计时与离场 2 · 压测与档位 4；全程零 pageerror / console error；服务端单测 CSV/限流/keep-alive 通过；`check-readme --tag v2.5 --strict` 9/9 |
 
 **线上哈希基线**（2026-11-29 17:34 实测，sha256 前 16 位，`curl --compressed` 解码后比对）：
 index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / motion `2f6617a1` / app `dee9efec`（v2.4.1 起；v2.4 时是 tokens `eadfc640` / motion `8a4b9cad` / app `4146d632`）。
@@ -117,7 +118,14 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 - **验证**：改造后 `node --check` 47/47；`accept.js` 38/38、`diag-pagemorph` 6/6、`diag-focus2` 17/17、`diag-chain` 9/9。
 - **推翻条件**：Playwright 换成项目内 `devDependencies` 后，`probe-env.js` 可直接改回 `require('playwright-core')`。
 
-### D-008 · 专注镜头改用引擎 dolly，删掉四个零调用接口（2026-11-29，未发布）
+### D-009 · v2.5 只打磨动效与修缺陷，不加功能（2026-12-05）
+- **决定**：按用户指令「下一版打磨动效（精细地 彻底地）并且查找 bug」执行；不新增功能；**不做 HTTPS**（用户原话「不再提HTTPS，不弄它」）。
+- **范围**：页面转场（移动端退场 / 连切 / 离场页取错）、专注（胶囊二次淡入 / 浮层暂停计时 / resize 收束）、列表与克隆层（观察器泄漏 / 去 id / inert）、档位（lite 错峰 / 减弱动效实时化 / will-change 收口 / 常驻流光合成化）、服务端（安全头 / 限流 IP / CSV 注入）。
+- **否决**（留给 v2.6，不在本版扩大改动面）：统一 401 登录跳转与成绩暂存、全站 fetch 超时、跨账号偏好清理、键盘 spacer 缩放。它们跨全站或涉及账号语义，塞进动效版无法用同一套回归证明。
+- **验证**：独立 QA 实例 18/18 门禁（四组 gate）+ 服务端单测；README 门禁 9/9。
+- **推翻条件**：v2.6 的功能方向若要求动效接口变更，以新决策覆盖本条。
+
+### D-008 · 专注镜头改用引擎 dolly，删掉四个零调用接口（2026-11-29，已发布）
 - **决定**：`focusDolly` 不再自建 rAF 循环，改 `E.dolly({duration, ease, onStart, onFrame, onSettle})`；引擎的 `dolly()` 变成唯一时钟。删除 `leave` / `staggerEnter` / `setBackdropBlur` / `ensureBlurLayer` 及 `tokens.css` 的 `.motion-blur-layer`（全站零调用）。`enter()` 的 `fill` 由 `'both'+cancel()` 改 `'backwards'`。`focusDollyRaf` / `focusDollyGen` / `focusDollyDefer` 三个计数器一并移除。
 - **理由**：首帧锚定、末帧 `performance.now()` 复核这两条保护原先各存一份，改一处漏一处就是「末帧跳变」复发；两套 gen 并存时，`cancelDolly()` 永远没人调。
 - **否决**：
@@ -134,7 +142,7 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 
 ## 4. 约束与约定（硬性）
 
-**风格**：前端六文件**不打 bundle、不用构建工具**。注释写「为什么」不写「做什么」。版本号 `vX.0` 架构 / `vX.Y` 功能 / `vX.Y.Z` 纯补丁——**当前 v2.4，下一个新功能是 v2.5**。
+**风格**：前端六文件**不打 bundle、不用构建工具**。注释写「为什么」不写「做什么」。版本号 `vX.0` 架构 / `vX.Y` 功能 / `vX.Y.Z` 纯补丁——**当前 v2.5，下一个新功能是 v2.6**。
 
 **目录**：`server-source/v2/` 是权威源码，`release/` 是产物**别手改**。`index.server.html` 是 v1.8 回滚基线**别动**。
 
@@ -157,6 +165,9 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 | 把 `focus-full` 规则改绑 `focus-half` | 移动端 `cardH 4170px`、`bottomGap −3392px` | **整段删除**。半专注规则必须与 v2.3.1 **逐条 1:1 相同（10 条）** |
 | WAAPI 多帧 keyframes 不写 `offset` | 三帧平均分布到 33%/66%，壳提前变透明→与真页错开成**空档** | 每帧显式 `offset`。另：`easing` 作用于**整条时间轴**，分拍要用 `delay+duration` 拆两条动画 |
 | 用 `(cmd &)` 起验证服务 | 随 shell 退出被杀 | 受管理的后台任务 |
+| `pageCross` 改回 `!hidden` 判旧页在场 | `switchTab` 已先隐藏旧页 → 移动端旧页瞬没，交叉转场只剩新页 | 调用方给了 out 就先摘 hidden，退场结束再补 |
+| 给 `#focusCapsule` 加回 CSS 入场动画 | 落定摘 `focus-dolly` 时 animation 从 none 变回 keyframes，从 0 重播（实测掉到 0） | 显影只走 focusDolly 的逐帧 opacity |
+| 在 `switchTab` 里先 `resetSession` 再取旧页 | 打字区已隐藏，离场页回落到被放出来的设置页 | 旧元素在 reset 之前捕获并传 `animatePage(t, outEl)` |
 | 拿 `.workbuddy-ai/strip-dist/` 核线上哈希 | 那是 **11-27 旧产物**，会误判「线上不是最新」 | 用 `.workbuddy-ai/tmp/dist/` |
 | 直接 `git push` 遇 502 | 代理不稳 | 先 `git -c http.sslBackend=openssl -c http.version=HTTP/1.1 push`；仍失败才走 Contents API |
 | 发布忘跑 README 门禁 | 会拦下「进位说明写旧版本」这类滞后 | 发布前 `check-readme.py` 要 8/8 |
@@ -165,6 +176,11 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 ---
 
 ## 6. 下一步行动
+
+- [x] **A1/A2/A3 · v2.5 动效打磨与缺陷修复**（2026-12-05 完成，见 §2.1 与 §9）
+- [ ] **A4 · 问用户 v2.6 方向**：候选见 §7；**不要自行开工**。
+
+### 历史任务（v2.5 之前）
 
 - [ ] **A1 · 确认基线未漂**
   - 完成标准：`build-release.py` 无报错；隔离后端下 `accept.js` 输出 **38 PASS / 0 FAIL**
@@ -181,8 +197,8 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 
 ## 7. 待用户决策
 
-1. **要不要补 HTTPS？** 现在明文传密码。需域名+证书，用户一直没定。
-2. **下一版做什么方向？** 功能已相当完整。候选：移动端深耕 / 更多题型 / 数据可视化 / 纯动效打磨。**2026-11-29 用户答「先不做」**——不是否决方向，是暂时不排期；别自行开工。
+1. ~~要不要补 HTTPS？~~ **2026-12-05 用户明确「不再提 HTTPS，不弄它」，关闭该项。**
+2. **v2.6 做什么方向？** v2.5 已上线。候选：移动端深耕 / 更多题型 / 数据可视化 / 纯动效打磨；工程债候选：统一 401 登录跳转与成绩暂存、全站 fetch 超时、跨账号偏好清理、键盘 spacer 缩放。**等用户选，别自行开工。**
 3. ~~46 个探针脚本要不要整理？~~ **已整理（D-007）**：路径配置化 + `INDEX.md` 三档索引，46 个脚本全部保留可跑。
 
 ---
@@ -211,4 +227,5 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 探针整理（D-007）：46 个脚本路径配置化 + `INDEX.md`；改造后四道判据复跑 38/38、6/6、17/17、9/9。用户答「v2.5 先不做」「HTTPS 暂不做」 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 动效引擎重构（D-008）：专注镜头接引擎 `dolly`、删 4 个零调用接口、`enter` 改 `fill:backwards`；五道门禁全过且几何逐值等价 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | **v2.4.1 发布**：README 进位 + `check-readme --tag v2.4.1 --strict` 9/9 → deploy 9 项健康检查全过、DB 7 表/3 条不变、公网六文件逐字节一致 → 线上 `live.js` 33/33 → tag/Release 已建（含归档资产）。`live.js` 的「37 个 API」断言在 v2.4 就已失效，已改为按名称校验 |
+| 2026-12-05 | DeepSeek Harness（接管） | **v2.5 开发完成**：动效/交互修复 18 项（移动端 pageCross 退场、pageKill keep、胶囊二次淡入、设置关闭重开、同 Tab 闪屏、浮层暂停计时、离场页取错、resize/切档收束、playIn 观察器泄漏、词卡定时器、SRS 清空与自评并发、深色默认色残留、克隆层 inert/去 id、dolly 异常复位、modalKill 无参、确认框取消后动作）；CSS 性能回线（流光改 transform、飞行期停循环、will-change/delay 收口、减弱动效实时化）；服务端安全头/CSP、限流 IP、CSV 注入。QA 门禁 18/18、服务端单测全过、README 9/9 |
 | 2026-12-05 | DeepSeek Harness（接管） | 接管服务器与仓库。实例 `i-f8zifsmhy00kro1q0pvw` 自 11-29 18:45 停机、站点离线，12-05 20:16 开机后服务自动恢复（unit 为 enabled）；复验线上六文件与 v2.4.1 哈希基线逐字节一致、Release 资产 sha256 一致、`data.db` integrity ok（users 13 / records 3 / favorites 3 / prefs 23 未变）。新增每日 03:30 生产库在线快照（保留 14 天，`/root/typing-backup/db`）与 `typing-practice.log` 轮转；应用源码零改动 |
