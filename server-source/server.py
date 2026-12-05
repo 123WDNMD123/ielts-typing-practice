@@ -1016,6 +1016,11 @@ class Handler(BaseHTTPRequestHandler):
         if getattr(self, "path", "").startswith("/api/"):
             print("[%s] %s" % (self.address_string(), fmt % args))
 
+    def send_response(self, code, message=None):
+        # 同一 keep-alive 连接会复用 Handler 实例：每个响应都要重新决定是否注入安全头
+        self._security_headers_sent = False
+        super().send_response(code, message)
+
     def end_headers(self):
         """所有响应（HTML/JSON/CSV/304/404）统一带安全头。
 
