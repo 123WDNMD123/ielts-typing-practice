@@ -51,7 +51,8 @@ SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "same-origin"),
-    ("Cross-Origin-Opener-Policy", "same-origin"),
+    # 不含 COOP：该头在非安全源（当前无 HTTPS）会被浏览器忽略并在控制台告警。
+    # 接入 HTTPS 后由反代补发，或在确认 X-Forwarded-Proto=https 时再启用。
 )
 # 页面资源全部同源（v2.0 起脚本样式拆为同源外链文件，仍无第三方域）。
 # 保留 'unsafe-inline' 以兼容首屏防闪烁内联脚本与少量内联样式；

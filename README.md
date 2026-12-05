@@ -115,7 +115,7 @@
 - **系统「减弱动效」实时生效**：此前只在首屏读一次，现在监听 `matchMedia` 变化，`StudioMotion.get()` 返回生效值（用户选择被记住，系统开关优先）。
 - **克隆层**：飞行壳与页面壳去掉重复 `id` 并加 `inert` / `aria-hidden`，转场期间不会有重复 id，Tab 焦点也不会落进壳里。
 - **其他**：`playIn` 的 IntersectionObserver 改为每次渲染独立、全部触发后 disconnect（旧实现把被替换的节点永久留在观察表）；词卡自动推进在离开 daily 页时暂停；飞行中 resize / 切换档位直接收束，避免用旧终值落定。
-- **服务端顺带修复**：安全响应头此前定义了却从未发送（线上实测一条没有），现在统一在 `end_headers` 注入并按响应重置（keep-alive 多请求也成立），CSP 补 `font-src 'self' data:` 以放行内嵌音标字体；登录/注册限流补上 IP；CSV 导出对 `= + - @` 开头单元格加前导单引号，堵住公式注入。
+- **服务端顺带修复**：安全响应头此前定义了却从未发送（线上实测一条没有），现在统一在 `end_headers` 注入并按响应重置（keep-alive 多请求也成立），CSP 补 `font-src 'self' data:` 以放行内嵌音标字体（COOP 在无 HTTPS 时会被忽略并告警，故不下发）；登录/注册限流补上 IP；CSV 导出对 `= + - @` 开头单元格加前导单引号，堵住公式注入。
 
 ### 个性化
 
@@ -338,7 +338,7 @@ python3 -c "import sqlite3;c=sqlite3.connect('data.db');print(c.execute(\"SELECT
 - 会话 token 由 `secrets` 生成，数据库只存摘要；改密与教师重置密码会失效该用户全部会话。
 - 登录/注册失败按 `IP + 账号` 限流，缓解在线爆破。
 - 姓名与账号字符白名单校验，杜绝可注入字符进入教师视图。
-- 响应头：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Cross-Origin-Opener-Policy: same-origin`。
+- 响应头：`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`、`Content-Security-Policy`。`Cross-Origin-Opener-Policy` 在无 HTTPS 的非安全源会被浏览器忽略并告警，故当前不下发；接入 HTTPS 后可在反代补发。
 - CSP 禁止外域脚本与数据外发（`default-src 'self'`、`connect-src 'self'`、`frame-ancestors 'none'`）；页面无外部资源，v2.0 拆分后的脚本样式仍全部同源（`script-src 'self'` 天然放行外链本地文件）。
 - 用户输入（查词、生词本词条、昵称等）进入 DOM 一律经 `esc()` 转义；动作按钮走 `data-*` 属性＋事件委托，**不把用户字符串拼进 `onclick`**（v2.0 修复了 v1.8 生词本/管理表格两处注入面：含 `'` 的词条会让按钮 SyntaxError 失效，含 `\` 的词条实参被转义吞字）。
 - 静态文件路径经 `realpath` 归一并限定在 `public/` 内，防目录穿越；生产 `public` 为符号链时两侧统一 `realpath` 解析，版本切换不影响该约束与 gzip 判定。
