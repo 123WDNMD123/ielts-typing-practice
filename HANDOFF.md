@@ -48,7 +48,7 @@
 | 剥离安全 / README | `verify-strip.js` 6/6（303 函数全等）· `check-readme.py` 8/8 |
 | 线上哈希 / 探针清理 | 三文件逐字节一致；id 43/44/45 已删且 records/favorites/prefs 零变化 |
 | v2.4.1 引擎清理 | `accept` 38/38 · `diag-focus2` 17/17（逐值等价）· `diag-chain` 9/9 · `diag-pagemorph` 6/6 · `verify-strip` 6/6 · 线上 `live.js` 33/33 |
-| v2.5 动效打磨 | 无头 Chromium 四组门禁 **18/18**：转场 8（桌面 morph / 快速 A→B→A / 移动端交叉 / 焦点右缘 0px 底缘 0.02px / 胶囊 / 重开 / 同 Tab / 减弱动效）· 浮层与数据 4 · 计时与离场 2 · 压测与档位 4；全程零 pageerror / console error；服务端单测 CSV/限流/keep-alive 通过；`check-readme --tag v2.5 --strict` 9/9 |
+| v2.5 动效打磨 | 2026-12-05 发布：deploy 9 项健康检查全过、DB 7 表/4 条不变、公网六文件哈希一致（`999aa994`/`88206624`/`2a978c24`/`5ce87981`/`24700ee1`/`a6f3279c`）、server.py `d5a72d3e`、备份 `typing-v2-20261205_223558`；Release 资产 sha256 `9f22b59b…`。无头 Chromium 四组门禁 **18/18**：转场 8（桌面 morph / 快速 A→B→A / 移动端交叉 / 焦点右缘 0px 底缘 0.02px / 胶囊 / 重开 / 同 Tab / 减弱动效）· 浮层与数据 4 · 计时与离场 2 · 压测与档位 4；全程零 pageerror / console error；服务端单测 CSV/限流/keep-alive 通过；`check-readme --tag v2.5 --strict` 9/9 |
 
 **线上哈希基线**（2026-11-29 17:34 实测，sha256 前 16 位，`curl --compressed` 解码后比对）：
 index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / motion `2f6617a1` / app `dee9efec`（v2.4.1 起；v2.4 时是 tokens `eadfc640` / motion `8a4b9cad` / app `4146d632`）。
@@ -227,5 +227,6 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 探针整理（D-007）：46 个脚本路径配置化 + `INDEX.md`；改造后四道判据复跑 38/38、6/6、17/17、9/9。用户答「v2.5 先不做」「HTTPS 暂不做」 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 动效引擎重构（D-008）：专注镜头接引擎 `dolly`、删 4 个零调用接口、`enter` 改 `fill:backwards`；五道门禁全过且几何逐值等价 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | **v2.4.1 发布**：README 进位 + `check-readme --tag v2.4.1 --strict` 9/9 → deploy 9 项健康检查全过、DB 7 表/3 条不变、公网六文件逐字节一致 → 线上 `live.js` 33/33 → tag/Release 已建（含归档资产）。`live.js` 的「37 个 API」断言在 v2.4 就已失效，已改为按名称校验 |
+| 2026-12-05 | DeepSeek Harness（接管） | **v2.5 上线**：两次 deploy（首次修复 COOP 在 HTTP 下告警后重发），9 项健康检查全过、DB 7 表/4 条成绩不变、公网六文件逐字节一致、生产页零 pageerror；tag/Release v2.5 + 归档资产已建（sha256 `9f22b59b…`）。 |
 | 2026-12-05 | DeepSeek Harness（接管） | **v2.5 开发完成**：动效/交互修复 18 项（移动端 pageCross 退场、pageKill keep、胶囊二次淡入、设置关闭重开、同 Tab 闪屏、浮层暂停计时、离场页取错、resize/切档收束、playIn 观察器泄漏、词卡定时器、SRS 清空与自评并发、深色默认色残留、克隆层 inert/去 id、dolly 异常复位、modalKill 无参、确认框取消后动作）；CSS 性能回线（流光改 transform、飞行期停循环、will-change/delay 收口、减弱动效实时化）；服务端安全头/CSP、限流 IP、CSV 注入。QA 门禁 18/18、服务端单测全过、README 9/9 |
 | 2026-12-05 | DeepSeek Harness（接管） | 接管服务器与仓库。实例 `i-f8zifsmhy00kro1q0pvw` 自 11-29 18:45 停机、站点离线，12-05 20:16 开机后服务自动恢复（unit 为 enabled）；复验线上六文件与 v2.4.1 哈希基线逐字节一致、Release 资产 sha256 一致、`data.db` integrity ok（users 13 / records 3 / favorites 3 / prefs 23 未变）。新增每日 03:30 生产库在线快照（保留 14 天，`/root/typing-backup/db`）与 `typing-practice.log` 轮转；应用源码零改动 |
