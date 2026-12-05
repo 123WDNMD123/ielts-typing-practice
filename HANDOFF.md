@@ -211,3 +211,4 @@ index `0401678c` / tokens `c5290f99` / app.css `ccb9b5df` / data `5ce87981` / mo
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 探针整理（D-007）：46 个脚本路径配置化 + `INDEX.md`；改造后四道判据复跑 38/38、6/6、17/17、9/9。用户答「v2.5 先不做」「HTTPS 暂不做」 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | 动效引擎重构（D-008）：专注镜头接引擎 `dolly`、删 4 个零调用接口、`enter` 改 `fill:backwards`；五道门禁全过且几何逐值等价 |
 | 2026-11-29 | DeepSeek-V4.1-Flash（接手） | **v2.4.1 发布**：README 进位 + `check-readme --tag v2.4.1 --strict` 9/9 → deploy 9 项健康检查全过、DB 7 表/3 条不变、公网六文件逐字节一致 → 线上 `live.js` 33/33 → tag/Release 已建（含归档资产）。`live.js` 的「37 个 API」断言在 v2.4 就已失效，已改为按名称校验 |
+| 2026-12-05 | DeepSeek Harness（接管） | 接管服务器与仓库。实例 `i-f8zifsmhy00kro1q0pvw` 自 11-29 18:45 停机、站点离线，12-05 20:16 开机后服务自动恢复（unit 为 enabled）；复验线上六文件与 v2.4.1 哈希基线逐字节一致、Release 资产 sha256 一致、`data.db` integrity ok（users 13 / records 3 / favorites 3 / prefs 23 未变）。新增每日 03:30 生产库在线快照（保留 14 天，`/root/typing-backup/db`）与 `typing-practice.log` 轮转；应用源码零改动 |
