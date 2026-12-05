@@ -30,6 +30,9 @@ function switchTab(t){
   }
   if((t==='class' || t==='admin') && currentUser.role !== 'teacher') return false;
   const prevTab = currentTab;
+  /* 必须在 resetSession 之前取：resetSession 会把 typingSection 隐藏，
+     之后 tabVisibleEl('test') 只能回落到 page-test（设置页），转场会闪现它。 */
+  const outEl = tabVisibleEl(prevTab);
   if(t!==currentTab && hasActiveTestSession()){
     if(S.startedAt && !confirm('离开会结束本次练习，未完成的成绩不会保存。确定离开吗？')) return false;
     resetSession(true);
@@ -60,7 +63,7 @@ function switchTab(t){
   /* 只在真的换页时播放转场：点当前 Tab 时 lastAnimatedTab===t，out 为 null，
      但引擎仍会按「新页入场」把打字区/当前页整块淡出再淡入 —— 看起来像闪一下。
      同 Tab 点击只做数据刷新（上面的 dailyView/render* 已执行）。 */
-  if(t!==prevTab) animatePage(t);
+  if(t!==prevTab) animatePage(t, outEl);
   /* 词卡自动推进的定时器只在 daily 页有意义：切走时暂停，回来重新计时，
      否则后台 3.5s 后静默换词甚至弹出结算。 */
   if(t!=='daily'){ clearTimeout(cardTimer); cardTimer = 0; }
@@ -82,13 +85,14 @@ function tabVisibleEl(t){
   if((t==='test' || t==='course') && !typing.classList.contains('hidden')) return typing;
   return document.getElementById(TAB_PAGE_MAP[t]);
 }
-function animatePage(t){
+function animatePage(t, outEl){
   const el = document.getElementById(TAB_PAGE_MAP[t]);
   const typing = document.getElementById('typingSection');
   // 新页实际可见体：test/course 恢复现场时是打字区
   const inn = ((t==='test' || t==='course') && !typing.classList.contains('hidden')) ? typing : el;
   if(!inn) return;
-  const out = (lastAnimatedTab !== t) ? tabVisibleEl(lastAnimatedTab) : null;
+  // outEl 由 switchTab 在 resetSession 前捕获（退出进行中的练习时必须用它）
+  const out = (lastAnimatedTab !== t) ? (outEl || tabVisibleEl(lastAnimatedTab)) : null;
   const fwd = TAB_ORDER.indexOf(t) >= TAB_ORDER.indexOf(lastAnimatedTab);
   const prevTab = lastAnimatedTab;
   lastAnimatedTab = t;
@@ -743,6 +747,22 @@ function updateLive(){
   document.getElementById('stErr').textContent = S.errors;
   liveCurveSample();
   if(focusLevel > 0) syncFocusCapsule();
+}
+/* 浮层期间的计时暂停：设置/分享/登录打开时不计练习时间，关闭后把 startedAt
+   顺延同样的毫秒数（WPM 与倒计时都不被面板停留时间污染）。由对话框 MutationObserver
+   统一驱动，避免每个 open/close 各写一遍。 */
+let sessionPausedAt = 0;
+function sessionClockPause(){
+  if(!S.startedAt || S.finished || sessionPausedAt) return;
+  sessionPausedAt = Date.now();
+  clearInterval(S.timer); S.timer = null;
+}
+function sessionClockResume(){
+  if(!sessionPausedAt) return;
+  const delta = Date.now() - sessionPausedAt;
+  sessionPausedAt = 0;
+  if(S.startedAt) S.startedAt += delta;
+  if(!S.finished && S.text){ clearInterval(S.timer); S.timer = setInterval(tick, 200); tick(); }
 }
 function tick(){
   updateLive();
@@ -4351,6 +4371,7 @@ document.getElementById('ignoreCaseToggle').addEventListener('click', e=>{
   let previous = null;
   const update = () => {
     const active = getDialog();
+    if(active) sessionClockPause(); else sessionClockResume();
     document.getElementById('appMain').inert = !!active;
     document.getElementById('sidebar').inert = !!active;
     const fExit = document.getElementById('focusExit');
